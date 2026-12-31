@@ -43,7 +43,7 @@ TOOLS = [
          "identity":{"type":"string","description":"Existing private-key filename under ~/.ssh (no paths or contents)"}},
         ["alias","address","port","user","host_key","identity"]),
     ("ssh_host_remove", "Request native approval to remove this workspace's SSH host. Existing dispatched remote work may continue.", {"alias":{"type":"string"}}, ["alias"]),
-    ("ssh_run_start", "Request one exact remote command on an approved host alias. Every execution needs separate native approval. No arbitrary SSH options or remote filesystem sandbox. Poll run_status for result.",
+    ("ssh_run_start", "Request one exact remote command on an approved host alias. Requires native approval unless the user explicitly saved the identical command permission. No arbitrary SSH options or remote filesystem sandbox. Poll run_status for result.",
         {"alias":{"type":"string"},"argv":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":64},"timeout":{"type":"integer","minimum":1,"maximum":600}}, ["alias","argv"]),
 ]
 
@@ -129,7 +129,7 @@ def dispatch(scope, req):
         requested = params.get("protocolVersion")
         chosen = requested if requested in PROTOCOLS else "2025-11-25"
         result = {"protocolVersion": chosen, "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "cell-scoped", "version": "0.1.1"},
+                  "serverInfo": {"name": "cell-scoped", "version": "0.1.2"},
                   "instructions": EXECUTION_INSTRUCTIONS}
     elif method == "ping":
         result = {}

@@ -185,6 +185,7 @@ priv enum BtMsg {
     AgentNewSSHHost,
     AgentNewSSHCommand,
     AgentNewSSHRemove,
+    AgentRevokeSSHApproval(u64),
     AgentStopEdit,
     AgentClearDraft,
     AgentPasteDraft,

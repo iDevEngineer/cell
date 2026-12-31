@@ -6,7 +6,7 @@ Cell now provides a separate remote execution route. Normal local broker jobs re
 
 1. In the AI Command Centre, select a workspace. **Approved SSH hosts** shows the registered alias, literal IP, account, port and public host-key fingerprint. Use **+ SSH Host** to propose a registration. An agent launched from Cell can use `ssh_hosts` and `ssh_host_add` (or `ssh_known_host_keys` to find only a matching pre-existing public key in local known_hosts, without networking). Confirm actual host identity via a trusted source, such as a console's `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; a pre-existing known_hosts entry is a candidate, not independent verification.
 2. Registration displays a native **Add host** consent dialog with the workspace, exact IPv4 endpoint and login, SHA-256 host-key fingerprint and the chosen existing private-key filename under `~/.ssh`. Denying or closing the dialog prevents registration; accepting adds a private local record and makes **no connection**. Existing aliases cannot be silently overwritten. The approved host can be removed with a separate **Remove host** approval and then re-registered if the key, endpoint or local identity changes.
-3. Request **SSH Command**, or the scoped `ssh_run_start` tool, with an alias and exact argv. The native **Run once** dialog specifies the remote target, fingerprint, account, argv, time limit and remote permissions. Approve only the action you expect. The AI gets the queued/awaiting result and polls `run_status`; ordinary Cell windows need not open or focus. SSH runs headlessly after approval; status includes exit code, stdout/stderr, and bounded bytes and duration. The user can cancel from the existing Command Centre, and the agent can cancel its own workspace job.
+3. Request **SSH Command**, or the scoped `ssh_run_start` tool, with an alias and exact argv. The native permission dialog specifies the remote target, fingerprint, account, argv, time limit and remote permissions. Approve only the action you expect. **Always allow** saves the exact command and time limit for this workspace and current host registration. It is not a host-wide or command-prefix grant. The AI gets the queued/awaiting result and polls `run_status`; ordinary Cell windows need not open or focus. SSH runs headlessly after approval; status includes exit code, stdout/stderr, and bounded bytes and duration. The user can cancel from the existing Command Centre, and the agent can cancel its own workspace job.
 
 ### Native JSON entry examples
 
@@ -32,7 +32,7 @@ cell ssh-host-remove demo lab
 cell status JOB_ID
 ```
 
-The five added workspace-scoped MCP tools are `ssh_hosts`, `ssh_known_host_keys`, `ssh_host_add`, `ssh_host_remove`, `ssh_run_start`; existing `run_status`, `run_cancel`, and `run_history` handle remote jobs. Open a new managed agent session to refresh the advertised MCP inventory. All host proposals and remote operations require separate exact approvals; no automatic approval is stored. No external model requests are required to verify the registration and approval integration.
+The five added workspace-scoped MCP tools are `ssh_hosts`, `ssh_known_host_keys`, `ssh_host_add`, `ssh_host_remove`, `ssh_run_start`; existing `run_status`, `run_cancel`, and `run_history` handle remote jobs. Open a new managed agent session to refresh the advertised MCP inventory. Host registration and removal always require individual native approval; remote execution requires an individual approval or a previously saved exact-command permission. No external model requests are required to verify the registration and approval integration.
 
 ## Security boundary and limitations
 
@@ -46,6 +46,17 @@ The five added workspace-scoped MCP tools are `ssh_hosts`, `ssh_known_host_keys`
 
 `tests/test_remote_ssh.py` uses temporary keys and a disposable loopback-only OpenSSH daemon with a constrained fixture command. It verifies denied host creation, approved registration without network access, lookup isolation/revocation, exact remote argv transmission including spaces and shell metacharacters, local identity validation, wrong pinned key refusal, remote exit status, timeout/cancellation uncertainty, interrupted loopback transport without replay, denied command dispatch, removal and workspace isolation. Consent is mocked only in the test fixture; AppleScript is compiled (not executed) separately. The native application and scoped client configurations are tested without model calls. This is a local alpha, not universal server compatibility or a hardened hostile-code sandbox.
 
-### Permission wording
+### Recurring SSH permissions
 
-The permission dialog now leads with the action the AI agent would like to take, followed by connection details and what allowing it means. **Don’t allow** remains the default; **Run once**, **Add host** and **Remove host** retain the same explicit, single-action consent. Closing, cancelling or timing out still denies the request. No trust or execution policy was changed.
+The native command permission dialogue shows **Don't allow** (default), **Run once**, and **Always allow**. Host registration and removal retain individual consent. Choosing Always allow lets the identical argument array and time limit run again, only in the same workspace and current host registration with the same pinned key, account, endpoint and local identity. Changes require a new approval; removing and re-registering a host invalidates its previous grants. No wildcard, prefix, general sudo or whole-host approval is offered.
+
+Only save commands you intend to repeat even if remote state changes. Commands still run as the remote account, not in a remote sandbox. Avoid saving commands involving secrets, mutable scripts, or sensitive/destructive operations. Cell records whether a job used saved permission; revoking a grant prevents subsequent dispatch, not an SSH command already sent. Denying or closing an unsaved request creates no grant.
+
+In the AI Command Centre, select the workspace and review Saved Command Permissions. Click Revoke to remove a grant. The panel displays up to 40 grants; use the CLI for the complete per-workspace list:
+
+```sh
+cell ssh-approval-list demo
+cell ssh-approval-revoke demo APPROVAL_ID
+```
+
+Permissions are stored locally outside workspaces with private file permissions, not exported to Git or sent to an AI. The host adapter has the same user-account boundary described above; it is not a security boundary against arbitrary same-user code.

@@ -113,6 +113,72 @@ class SSHTests(unittest.TestCase):
         wrong=self.submit(cell.ssh_start,'alpha','fixture',['/bin/echo','not executed'],5)
         failed=self.work(wrong)[0];self.assertEqual(failed['state'],'failed');self.assertNotIn('not executed',failed['stdout']);self.assertIn('Host key verification failed',failed['stderr']);self.assertTrue(failed['remote_completion_unknown'])
 
+    def test_recurring_approval_is_exact_revocable_and_bound_to_registration(self):
+        port=self.server();self.add(port)
+        argv=['/bin/echo','status only']
+        def request(args=argv,seconds=5,decision=False):
+            job=self.submit(cell.ssh_start,'alpha','fixture',args,seconds)
+            return self.work(job,decision)
+        r,a=request(decision=True)
+        self.assertEqual(r['state'],'completed');self.assertEqual(r['approval_source'],'run_once')
+        grants=cell.ssh_command_approvals('alpha')
+        self.assertEqual(grants.list(),[])
+        r,a=request(decision='always')
+        self.assertEqual(r['state'],'completed',r);self.assertEqual(r['approval_source'],'saved')
+        self.assertTrue(a.call_args.kwargs['recurring'])
+        self.assertIn('Always allow saves permission for this exact command',a.call_args.args[0])
+        [grant]=grants.list();self.assertTrue(grant['active']);self.assertEqual(grant['argv'],argv)
+        self.assertEqual((grants.directory/(grant['id']+'.json')).stat().st_mode&0o777,0o600)
+        r,a=request()
+        self.assertEqual(r['state'],'completed');self.assertEqual(r['stdout'],'status only\n');a.assert_not_called()
+        r,a=request(['/bin/echo','changed'])
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        r,a=request(seconds=6)
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        self.assertEqual(cell.ssh_command_approvals('beta').list(),[])
+        # Removing and re-adding even the exact same host requires consent again.
+        remove=self.submit(cell.ssh_host_remove,'alpha','fixture');self.work(remove)
+        self.add(port)
+        self.assertFalse(grants.list()[0]['active'])
+        r,a=request()
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        r,a=request(decision='always');self.assertEqual(r['state'],'completed')
+        for permission in grants.list():grants.revoke(permission['id'])
+        r,a=request()
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        self.assertEqual(grants.list(),[])
+
+    def test_revocation_after_saved_permission_lookup_prevents_dispatch(self):
+        port=self.server();self.add(port)
+        argv=['/bin/echo','safe']
+        first=self.submit(cell.ssh_start,'alpha','fixture',argv,5)
+        self.assertEqual(self.work(first,'always')[0]['state'],'completed')
+        grants=cell.ssh_command_approvals('alpha');[grant]=grants.list()
+        job=self.submit(cell.ssh_start,'alpha','fixture',argv,5)
+        invoke=ssh.ssh_invocation
+        def revoke_before_dispatch(*args,**kwargs):
+            command=invoke(*args,**kwargs)
+            grants.revoke(grant['id'])
+            return command
+        with patch.object(ssh,'ssh_invocation',side_effect=revoke_before_dispatch), patch.object(cell,'capture_process') as run:
+            r,a=self.work(job)
+            self.assertEqual(r['state'],'denied');run.assert_not_called();a.assert_not_called()
+
+    def test_malformed_recurring_grant_fails_closed(self):
+        self.add()
+        grants=cell.ssh_command_approvals('alpha')
+        record=cell.ssh_registry('alpha').get('fixture')
+        scope=grants.scope(record,['/bin/echo','safe'],5)
+        path=grants.directory/(grants.key(scope)+'.json')
+        path.write_text(json.dumps(scope));path.chmod(0o644)
+        self.assertFalse(grants.allows(scope))
+        path.chmod(0o600);path.write_text('invalid')
+        self.assertFalse(grants.allows(scope))
+        path.unlink();path.symlink_to(self.root/'host.pub')
+        self.assertFalse(grants.allows(scope))
+        self.assertEqual(grants.list(),[])
+        with self.assertRaises(ValueError):grants.revoke('../host')
+
     def wait_for_remote_run(self, timeout=6):
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
