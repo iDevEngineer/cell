@@ -203,8 +203,8 @@ test "chrome messages reach the host in order and preserve the caller's command 
     let next = bt_on_msg(mut m, .NewTab, move cmds)
     let returned = bt_on_msg(mut m, .PalettePick(8), move next)
     assert m.pending_msgs.len() == 2
-    assert m.pending_msgs[0] == BtMsg.NewTab
-    assert m.pending_msgs[1] == BtMsg.PalettePick(8)
+    assert m.pending_msgs[0] is .NewTab
+    assert m.pending_msgs[1] is .PalettePick(8)
     assert returned.len() == 1
     assert returned.pop() is .Some(.Quit)
 }
@@ -644,8 +644,8 @@ test "OSC 9;4 progress and OSC 22 pointer shape helpers and tab progress renderi
         click_center(mut scene, mut m, t0_close)
         click_center(mut scene, mut m, t1_rect)
         assert m.pending_msgs.len() == 2
-        assert m.pending_msgs[0] == .CloseTab(0)
-        assert m.pending_msgs[1] == .SelectTab(1)
+        assert m.pending_msgs[0] is .CloseTab(0)
+        assert m.pending_msgs[1] is .SelectTab(1)
     }
 
     // Single-tab progress renders a 2 pt strip both without and with an integrated titlebar.
@@ -777,8 +777,8 @@ test "tab strip overflow windows around the active tab with chevron buttons and 
     click_center(mut scene, mut m, prev_rect)
     click_center(mut scene, mut m, next_rect)
     assert m.pending_msgs.len() == 2
-    assert m.pending_msgs[0] == .SelectTab(1)
-    assert m.pending_msgs[1] == .SelectTab(6)
+    assert m.pending_msgs[0] is .SelectTab(1)
+    assert m.pending_msgs[1] is .SelectTab(6)
 
     assert ly_select_tab(mut m.ws, 0)
     scene.invalidate()
@@ -835,7 +835,7 @@ test "command palette button shows once in a wide bar and hides below the compac
         let .Some(at) = button else { assert false; return }
         click_center(mut scene, mut m, at)
         assert m.pending_msgs.len() == 1
-        assert m.pending_msgs[0] == .OpenPalette
+        assert m.pending_msgs[0] is .OpenPalette
     }
 }
 
@@ -1232,7 +1232,8 @@ test "hovering a theme previews it without applying it, and clicking applies it"
 
     click_center(mut scene, mut m, row)
     assert m.pending_msgs.len() == 1
-    assert m.pending_msgs[0] == .PickTheme(index)
+    let .PickTheme(picked) = m.pending_msgs[0] else { assert false; return }
+    assert picked == index
 }
 
 test "text specimen reflects the full font-size and line-height range and scrolls when tall" {
@@ -1381,7 +1382,7 @@ test "appearance theme filter follows active polarity and segmented/slider contr
     // Clicking the Dark segment emits SetThemeFilter(true).
     let .Some(dark_btn) = scene.rect_of(app_id.child("theme_col").child("filter").index(0).child("btn")) else { assert false; return }
     click_center(mut scene, mut m, dark_btn)
-    assert m.pending_msgs.len() == 1 && m.pending_msgs[0] == .SetThemeFilter(true)
+    assert m.pending_msgs.len() == 1 && m.pending_msgs[0] is .SetThemeFilter(true)
     m.pending_msgs.clear()
 
     // Explicit overlay theme_filter overrides is_dark when rendering Appearance.
@@ -1401,7 +1402,8 @@ test "appearance theme filter follows active polarity and segmented/slider contr
     let .Some(sl) = scene.rect_of(slider_id) else { assert false; return }
     click_center(mut scene, mut m, sl)
     assert !m.pending_msgs.is_empty()
-    assert m.pending_msgs[m.pending_msgs.len() - 1] == .SetOpacity(0.55)
+    let .SetOpacity(opacity) = m.pending_msgs[m.pending_msgs.len() - 1] else { assert false; return }
+    assert opacity == 0.55
     m.pending_msgs.clear()
 
     // Terminal segmented controls emit direct SetOptionAsAlt and SetClipboardWrite messages.
@@ -1411,7 +1413,7 @@ test "appearance theme filter follows active polarity and segmented/slider contr
     let cursor_rows = body_id.child(ch_settings_tab_label(.Terminal)).child("cursor").child("rows")
     let .Some(bar_btn) = scene.rect_of(cursor_rows.child("cursor_shape").child("seg").index(1).child("btn")) else { assert false; return }
     click_center(mut scene, mut m, bar_btn)
-    assert m.pending_msgs.len() == 1 && m.pending_msgs[0] == .SetCursorShape(.Bar)
+    assert m.pending_msgs.len() == 1 && m.pending_msgs[0] is .SetCursorShape(.Bar)
     m.pending_msgs.clear()
     let input_rows = body_id.child(ch_settings_tab_label(.Terminal)).child("input").child("rows")
     let .Some(both_btn) = scene.rect_of(input_rows.child("opt_alt").child("seg").index(3).child("btn")) else { assert false; return }
@@ -1419,8 +1421,8 @@ test "appearance theme filter follows active polarity and segmented/slider contr
     let .Some(ask_btn) = scene.rect_of(input_rows.child("clip_write").child("seg").index(1).child("btn")) else { assert false; return }
     click_center(mut scene, mut m, ask_btn)
     assert m.pending_msgs.len() == 2
-    assert m.pending_msgs[0] == .SetOptionAsAlt(.Both)
-    assert m.pending_msgs[1] == .SetClipboardWrite(.Ask)
+    assert m.pending_msgs[0] is .SetOptionAsAlt(.Both)
+    assert m.pending_msgs[1] is .SetClipboardWrite(.Ask)
 }
 
 test "wide short Settings falls back to top header so Keybindings stays reachable" {
@@ -1439,7 +1441,7 @@ test "wide short Settings falls back to top header so Keybindings stays reachabl
     assert last.y >= card.y && last.bottom() <= card.bottom()
     assert last.x >= card.x && last.right() <= card.right()
     click_center(mut scene, mut m, last)
-    assert m.pending_msgs.len() == 1 && m.pending_msgs[0] == .SettingsTab(.Keybindings)
+    assert m.pending_msgs.len() == 1 && m.pending_msgs[0] is .SettingsTab(.Keybindings)
 
     // Just above the minimum sidebar height, the sidebar keeps Keybindings inside the card.
     m.win_h = 520.0

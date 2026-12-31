@@ -4683,27 +4683,26 @@ priv fn bt_read_only_input(pane: BtPaneEntry, move input: ui.terminal.PaneInput)
 }
 
 priv fn bt_rename_append(mut win: BtWin, extra: str) {
-    let prev = std.mem.replace(mut win.model.overlay, BtOverlay.None)
-    match move prev {
-      .RenameTab { tab, draft, pane } => {
-        let remaining: u64 = if draft.len() < CH_CUSTOM_TAB_MAX_BYTES { CH_CUSTOM_TAB_MAX_BYTES - draft.len() } else { 0u64 }
-        // Preserve spaces while typing; the final title is trimmed on Save.
-        let clean = dm_sanitize_line_bounded(extra, remaining, false)
-        win.model.overlay = .RenameTab { tab, draft: std.text.concat(draft, clean), pane }
-        win.model.dirty = true
-      },
-      other => { win.model.overlay = move other },
-    }
+    if !(win.model.overlay is .RenameTab { .. }) { return }
+    let f = win.model.rename_field
+    let retained = f.value.len() - (f.selection.end() - f.selection.start())
+    let remaining = if retained < CH_CUSTOM_TAB_MAX_BYTES { CH_CUSTOM_TAB_MAX_BYTES - retained } else { 0u64 }
+    let clean = dm_sanitize_line_bounded(extra, remaining, false)
+    let _ = win.model.rename_field.commit(clean, 0u64)
+    win.model.dirty = true
 }
 
 priv fn bt_rename_finish(mut win: BtWin, automatic: bool) needs { ui.WindowHost } {
     let prev = std.mem.replace(mut win.model.overlay, BtOverlay.None)
     match move prev {
-      .RenameTab { tab, draft, pane } => {
-        let clean = ch_custom_tab_title(draft)
+      .RenameTab { tab, initial, was_automatic, pane } => {
+        let clean = ch_custom_tab_title(win.model.rename_field.value)
+        let restore_automatic = automatic || clean.is_empty() || (was_automatic && clean == initial)
+        win.model.rename_field.set("")
+        win.ime_has_state = false
         if pane is .Some(pid) {
             if bt_find_pane_idx(win.model.panes.view_of(), pid) is .Some(pi) {
-                win.model.panes[pi].custom_title = if automatic || clean.is_empty() { .None } else { .Some(clean.clone()) }
+                win.model.panes[pi].custom_title = if restore_automatic { .None } else { .Some(clean.clone()) }
                 bt_sync_native_title(mut win)
             }
             win.model.dirty = true
@@ -4711,7 +4710,7 @@ priv fn bt_rename_finish(mut win: BtWin, automatic: bool) needs { ui.WindowHost 
         }
         for idx in 0u64..win.model.ws.tabs.len() {
             if win.model.ws.tabs[idx].id == tab {
-                let title: Option<str> = if automatic || clean.is_empty() { .None } else { .Some(clean.clone()) }
+                let title: Option<str> = if restore_automatic { .None } else { .Some(clean.clone()) }
                 let _ = ly_rename_tab(mut win.model.ws, idx, title)
                 bt_sync_native_title(mut win)
                 break
@@ -4762,12 +4761,23 @@ priv fn bt_exec_action(
                     bt_clear_win_pointer_state(mut app.wins[wi])
                     let tab = app.wins[wi].model.ws.tabs[idx].id
                     let pane: Option<PaneId> = if action is .RenameTerminal { ly_active_pane(app.wins[wi].model.ws) } else { .None }
-                    let draft: str = if pane is .Some(pid) {
+                    let (raw, was_automatic): (str, bool) = if pane is .Some(pid) {
                         if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
-                            app.wins[wi].model.panes[pi].custom_title ?? ""
-                        } else { "" }
-                    } else { app.wins[wi].model.ws.tabs[idx].title ?? "" }
-                    app.wins[wi].model.overlay = .RenameTab { tab, draft: draft.clone(), pane }
+                            let p = app.wins[wi].model.panes[pi]
+                            let title = ch_sanitize_title(p.custom_title ?? p.title)
+                            let shown = if title.is_empty() || title == dm_DEFAULT_TITLE { ch_sanitize_title(bt_short_cwd(p.cwd, app.wins[wi].model.home)) } else { title }
+                            (if shown.is_empty() { dm_DEFAULT_TITLE.clone() } else { shown }, p.custom_title is .None)
+                        } else { (dm_DEFAULT_TITLE.clone(), true) }
+                    } else {
+                        (bt_tab_title(app.wins[wi].model, app.wins[wi].model.ws.tabs[idx], idx),
+                            app.wins[wi].model.ws.tabs[idx].title is .None)
+                    }
+                    let initial = ch_custom_tab_title(raw)
+                    app.wins[wi].model.rename_field.set(initial)
+                    app.wins[wi].model.rename_field.select_all()
+                    app.wins[wi].ime_has_state = false
+                    app.wins[wi].model.overlay = .RenameTab { tab, initial: initial.clone(), was_automatic, pane }
+                    ui.dispatch_with(mut app.wins[wi].scene, mut app.wins[wi].model, BtMsg.RenameFocus, bt_draw_window, bt_on_msg)
                     app.wins[wi].model.dirty = true
                 }
             }
@@ -5206,6 +5216,7 @@ priv fn bt_handle_msg(
         .AgentClaude => bt_agent_start_preferred(mut app, win_id, "claude", mux, now_ns),
         .AgentAttachCodex => bt_agent_open_tab(mut app, win_id, "codex", true, mux, now_ns),
         .AgentAttachClaude => bt_agent_open_tab(mut app, win_id, "claude", true, mux, now_ns),
+        .RenameFocus | .RenameEdit(_) => {},
         .RenameSave | .RenameAutomatic => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_rename_finish(mut app.wins[wi], msg is .RenameAutomatic)
@@ -5220,6 +5231,10 @@ priv fn bt_handle_msg(
         .CloseOverlay => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
+                if app.wins[wi].model.overlay is .RenameTab { .. } {
+                    app.wins[wi].model.rename_field.set("")
+                    app.wins[wi].ime_has_state = false
+                }
                 app.wins[wi].model.overlay = BtOverlay.None
                 app.wins[wi].model.dirty = true
             }
@@ -5833,27 +5848,33 @@ priv fn bt_handle_overlay_event(
     }
     if app.wins[wi].model.overlay is .RenameTab { .. } {
         let mods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
-        if ev.kind == ui.engine.EV_KEY {
-            if ev.a == ui.engine.HOST_KEY_ESCAPE {
-                app.wins[wi].model.overlay = .None
-            } else if ev.a == ui.engine.HOST_KEY_ENTER && (ev.mods & ui.engine.MOD_REPEAT) == 0u32 {
-                bt_rename_finish(mut app.wins[wi], false)
-            } else if ev.a == ui.engine.HOST_KEY_BACKSPACE || (mods.super_key && ev.a == 97i32) {
-                let prev = std.mem.replace(mut app.wins[wi].model.overlay, BtOverlay.None)
-                if move prev is .RenameTab { tab, draft, pane } {
-                    let next = if mods.super_key && ev.a == 97i32 { "" } else { bt_pop_utf8_scalar(draft) }
-                    app.wins[wi].model.overlay = .RenameTab { tab, draft: next, pane }
-                }
-            } else if ev.a == ui.engine.HOST_KEY_SPACE && !mods.ctrl && !mods.alt && !mods.super_key {
-                bt_rename_append(mut app.wins[wi], " ")
-            } else if km_match_event_full(app.keymap, ev, app.platform) is .Matched(.Paste) {
-                if app.wins[wi].sh.clipboard_read() is .Some(clip) { bt_rename_append(mut app.wins[wi], clip) }
-            }
+        if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ESCAPE {
+            app.wins[wi].model.rename_field.set("")
+            app.wins[wi].ime_has_state = false
+            app.wins[wi].model.overlay = .None
+        } else if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ENTER && (ev.mods & ui.engine.MOD_REPEAT) == 0u32 {
+            bt_rename_finish(mut app.wins[wi], false)
         } else if ev.kind == ui.engine.EV_TEXT && !mods.ctrl && !mods.super_key && ev.b > 32i32 && ev.b != 127i32 &&
             ev.b <= 0x10FFFFi32 && !(ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32) {
             bt_rename_append(mut app.wins[wi], std.text.from_scalar(ev.b.to_u32()))
         } else if ev.kind == ui.engine.EV_COMMIT {
             bt_rename_append(mut app.wins[wi], ime_text)
+        } else if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_SPACE && !mods.ctrl && !mods.alt && !mods.super_key {
+            bt_rename_append(mut app.wins[wi], " ")
+        } else {
+            let edit = app.wins[wi].model.rename_field.key(ev)
+            if edit is .Copy || edit is .Cut {
+                let selected = app.wins[wi].model.rename_field.selected()
+                if !selected.is_empty() && app.wins[wi].sh.clipboard_write(selected) && edit is .Cut {
+                    let _ = app.wins[wi].model.rename_field.cut()
+                }
+            } else if edit is .Paste {
+                if app.wins[wi].sh.clipboard_read() is .Some(clip) { bt_rename_append(mut app.wins[wi], clip) }
+            } else if ev.kind == ui.engine.EV_PREEDIT {
+                app.wins[wi].model.rename_field.preedit(ime_text, ev.a.to_u64(), ev.b.to_u64())
+            } else if ev.kind == ui.engine.EV_A11Y_ACTION {
+                let _ = bt_scene_input(mut app.wins[wi], ev, 0.0, 0.0)
+            }
         }
         app.wins[wi].model.dirty = true
         return
@@ -6632,6 +6653,13 @@ priv fn bt_desired_cursor(win: BtWin) -> ui.PointerCursor {
         return .Hidden
     }
     let want_cursor: ui.PointerCursor = .Default
+    if win.model.overlay is .RenameTab { .. } && win.has_ptr {
+        if win.scene.rect_of(bt_rename_field_id()) is .Some(r) {
+            if win.pointer_x >= r.x && win.pointer_x < r.right() && win.pointer_y >= r.y && win.pointer_y < r.bottom() {
+                return .Text
+            }
+        }
+    }
     if win.settings_drag_offset is .Some(_) {
         want_cursor = .ResizeNS
     } else if win.dragging {
@@ -6675,7 +6703,7 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
     if win.sh.set_cursor(want_cursor) {
         win.last_cursor = want_cursor
     }
-    if !update_ime || !win.sh.has_cap(ui.CAP_IME) {
+    if !update_ime || !win.sh.has_cap(ui.CAP_IME) || (win.model.overlay is .RenameTab { .. }) {
         return
     }
     let next_ime: DmImeSnap = DmImeSnap {}
@@ -7200,6 +7228,12 @@ priv fn bt_run_headless_demo(
     }
     match parsed.headless_mode {
         .Terminal => {}
+        .Rename => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                let _ = ly_rename_tab(mut app.wins[wi].model.ws, 0u64, .Some("Development"))
+            }
+            bt_exec_action(mut app, win_id, .RenameTab, mux, now0)
+        }
         .Cursor => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if app.wins[wi].model.panes.len() > 0u64 {

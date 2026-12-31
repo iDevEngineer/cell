@@ -48,7 +48,7 @@ Optional `quick_terminal_hotkey = "ctrl+grave"` registers a global toggle. `quic
 | Cmd+Ctrl+arrows and Cmd+Ctrl+= | Built in: resize by five percentage points per press and equalise. The Ghostty numeric resize suffixes are not supported. |
 | Cmd+T | Built in: new tab. |
 | Cmd+Shift+left/right | Supported via `[keys]` overrides in the sample; Cell's defaults are Cmd+Shift+[ / ] and Ctrl+Tab / Ctrl+Shift+Tab. |
-| Cmd+Shift+O (`prompt_tab_title`) | Opens a tab-name editor; empty restores the automatic title. Native action: `rename_tab`. |
+| Cmd+Shift+O (`prompt_tab_title`) | Opens a compact, focused title field with the current title selected. Empty or Automatic restores the default. Native action: `rename_tab`. |
 | Global Cmd+grave | Use `quick_terminal_hotkey` with a valid chord, such as `"ctrl+grave"`; a `global:` keybind is not the registration mechanism. |
 | Cmd+plus/minus/zero | Built in: font increase/decrease/reset by one point; use canonical actions without numeric suffixes. |
 | Cmd+K / Cmd+, / Cmd+Shift+, / Cmd+Shift+P | Built in: clear scrollback (not necessarily the current application screen), open Settings pane, reload TOML, command palette. |
@@ -66,7 +66,7 @@ Right-click or Control-click a terminal pane to access the native menu. In mouse
 | Reset Terminal | Resets the local emulator, clears its screen and scrollback and restores terminal modes; does not restart the running shell or send a reset command to a remote host (`reset_terminal`). |
 | Toggle Terminal Inspector | Displays the live pane's grid, scrollback, terminal modes, cursor, palette and graphics information (`toggle_terminal_inspector`). |
 | Terminal Read-only | Toggles that pane's input guard (`toggle_read_only`). |
-| Change Tab Title / Change Terminal Title | Independent names, retained in the private session snapshot. Choose Automatic to clear the override (`rename_tab`, `rename_terminal`). |
+| Change Tab Title / Change Terminal Title | Independent names, retained in the private session snapshot. The current title is prefilled and selected, so typing replaces it; standard text-field editing is available. Choose Automatic or leave blank to clear the override (`rename_tab`, `rename_terminal`). |
 | AutoFill | Native macOS system-provided submenu when available. Cell does not retrieve or store passwords or contact/card details. |
 
 ## Remaining configuration gaps

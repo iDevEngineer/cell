@@ -2374,3 +2374,43 @@ test "Cell terminal title is independent of tab title and reset preserves live p
     }
     }
 }
+
+test "Cell rename field prefills the full current title selects it and preserves automatic on unchanged save" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0u64].model.panes[0u64].title = "Current shell title 雪"
+        bt_exec_action(mut app, 1u64, .RenameTab, mux, 0u64)
+        assert app.wins[0u64].model.rename_field.value == "Current shell title 雪"
+        assert app.wins[0u64].model.rename_field.selected() == "Current shell title 雪"
+        bt_handle_msg(mut app, 1u64, .RenameSave, mux, 0u64)
+        assert app.wins[0u64].model.ws.tabs[0u64].title is .None
+        bt_exec_action(mut app, 1u64, .RenameTab, mux, 0u64)
+        bt_rename_append(mut app.wins[0u64], "Development")
+        assert app.wins[0u64].model.rename_field.value == "Development"
+        bt_handle_msg(mut app, 1u64, .RenameSave, mux, 0u64)
+        assert app.wins[0u64].model.ws.tabs[0u64].title == .Some("Development")
+        bt_exec_action(mut app, 1u64, .RenameTab, mux, 0u64)
+        assert app.wins[0u64].model.rename_field.selected() == "Development"
+        // Left moves to the beginning of the selected text, then inserts.
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_LEFT, 0i32), "", mux, 0u64)
+        bt_rename_append(mut app.wins[0u64], "A ")
+        assert app.wins[0u64].model.rename_field.value == "A Development"
+        // Cmd+A selects instead of erasing, and Backspace clears the selection.
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 1u32, 97i32, 0i32), "", mux, 0u64)
+        assert app.wins[0u64].model.rename_field.selected() == "A Development"
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_BACKSPACE, 0i32), "", mux, 0u64)
+        assert app.wins[0u64].model.rename_field.value == ""
+        bt_handle_msg(mut app, 1u64, .RenameSave, mux, 0u64)
+        assert app.wins[0u64].model.ws.tabs[0u64].title is .None
+        bt_exec_action(mut app, 1u64, .RenameTerminal, mux, 0u64)
+        assert app.wins[0u64].model.rename_field.selected() == "Current shell title 雪"
+        bt_rename_append(mut app.wins[0u64], "Pane")
+        bt_handle_msg(mut app, 1u64, .RenameSave, mux, 0u64)
+        assert app.wins[0u64].model.panes[0u64].custom_title == .Some("Pane")
+    }
+    }
+}

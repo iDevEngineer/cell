@@ -164,12 +164,11 @@ priv enum BtConfirmKind {
 priv enum BtOverlay {
     None,
     AgentJobs,
-    RenameTab { tab: TabId, draft: str, pane: Option<PaneId> = .None },
+    RenameTab { tab: TabId, initial: str, was_automatic: bool, pane: Option<PaneId> = .None },
     Palette { query: str, selected: u64 },
     Confirm { kind: BtConfirmKind, running_count: u64, title: str, native_alert: Option<ui.AlertId> = .None },
 }
 
-@derive(Copy, Eq, Show)
 priv enum BtMsg {
     SelectTab(u64),
     CloseTab(u64),
@@ -234,6 +233,8 @@ priv enum BtMsg {
     ReloadConfig,
     PalettePick(u64),
     RenameSave,
+    RenameFocus,
+    RenameEdit(ui.FieldChange),
     RenameAutomatic,
     ConfirmAccept,
     ConfirmCancel,
@@ -301,6 +302,7 @@ priv struct BtWinModel {
     native_title: str,
     dirty: bool,
     pending_msgs: Vec<BtMsg>,
+    rename_field: ui.TextField = ui.TextField {},
     agent_panel: AgentPanel = AgentPanel {},
     /// Trailing width in logical points reserved for host-drawn Windows 11 caption buttons (`0.0` elsewhere).
     priv caption_right_inset: f32 = 0.0,
@@ -531,26 +533,50 @@ priv fn tab_progress(m: BtWinModel, tab: LyTab) -> Option<PaneProgress> {
 }
 
 /// Resolve one bounded label for the native title, tab, accessibility and close sheet.
-priv fn bt_tab_label(m: BtWinModel, tab: LyTab, idx: u64) -> str {
+priv fn bt_tab_title(m: BtWinModel, tab: LyTab, idx: u64) -> str {
     if tab.title is .Some(t) {
         let custom = ch_sanitize_title(t)
-        if !custom.is_empty() { return ch_truncate_utf8(custom, CH_TAB_LABEL_CHARS) }
+        if !custom.is_empty() { return custom }
     }
     if bt_find_pane_idx(m.panes.view_of(), tab.focused) is .Some(pi) {
         let title = ch_sanitize_title(m.panes[pi].custom_title ?? m.panes[pi].title)
         if !title.is_empty() && title != dm_DEFAULT_TITLE {
-            return ch_truncate_utf8(title, CH_TAB_LABEL_CHARS)
+            return title
         }
         let cwd = ch_sanitize_title(bt_short_cwd(m.panes[pi].cwd, m.home))
-        if !cwd.is_empty() { return ch_truncate_utf8(cwd, CH_TAB_LABEL_CHARS) }
+        if !cwd.is_empty() { return cwd }
     }
     if m.ws.tabs.len() <= 1u64 { return dm_DEFAULT_TITLE.clone() }
     "Tab ${idx + 1}"
 }
 
+priv fn bt_tab_label(m: BtWinModel, tab: LyTab, idx: u64) -> str {
+    ch_truncate_utf8(bt_tab_title(m, tab, idx), CH_TAB_LABEL_CHARS)
+}
+
+priv fn bt_rename_field_id() -> ui.Id {
+    ui.key("bt_root").child("bt_rename_overlay").child("anchor").child("shadow").child("card").child("title_input")
+}
+
 /// Enqueues an emitted UI message for the window host loop to drain.
 priv fn bt_on_msg(mut m: BtWinModel, move msg: BtMsg, move cmds: ui.Cmds<BtMsg>) -> ui.Cmds<BtMsg> {
-    m.pending_msgs.push(msg)
+    match move msg {
+        .RenameFocus => cmds.focus(bt_rename_field_id()),
+        .RenameEdit(change) => {
+            if m.overlay is .RenameTab { .. } {
+                // Selection and caret edits are applied by the genuine field.
+                let len = m.rename_field.value.len()
+                let start = ui.doc.boundary(m.rename_field.value, std.num.min(change.selection.start(), len), .Before)
+                let end = ui.doc.boundary(m.rename_field.value, std.num.min(change.selection.end(), len), .Before)
+                let retained = len - (end - start)
+                let available = if retained < CH_CUSTOM_TAB_MAX_BYTES { CH_CUSTOM_TAB_MAX_BYTES - retained } else { 0u64 }
+                let text = dm_sanitize_line_bounded(change.text, available, false)
+                let _ = m.rename_field.apply_change(ui.FieldChange { text, ..change })
+                m.dirty = true
+            }
+        },
+        other => m.pending_msgs.push(move other),
+    }
     cmds
 }
 
@@ -996,7 +1022,7 @@ priv fn ch_scrim_box(mut v: ui.View<BtMsg>, pal: ChPalette, strength: FillStep) 
 
 priv fn ch_backdrop(mut v: ui.View<BtMsg>, msg: BtMsg) {
     v.rect("backdrop", ui.Box.fill())
-    v.on_click(msg)
+    v.on_click(msg.clone())
     v.decorative()
 }
 
@@ -1088,7 +1114,7 @@ priv fn ch_bar_button(
         w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center,
         style: v.style(ui.Style { corners: .Circle, focus_for: id, ..press_fills(pal, ground, .Idle) }),
     }) { mut v =>
-        v.on_click(move msg)
+        v.on_click(msg.clone())
         v.describe_label(label)
         ch_symbol(mut v, icon, size - 6.0, symbol_pt, ink, false, .Some(ch_ink(pal)))
     }
@@ -2338,7 +2364,7 @@ priv fn ch_settings_toggle(
             color: .Some(ch_ink(pal)), font: ui.Font.aligned(15.0, bt_FACE_UI_REGULAR, .Left), text_trim: .Cap,
             pad: ui.Insets { left: SETTINGS_ROW_PADDING_PT, top: 0.0, right: 62.0, bottom: 0.0 },
             ..press_fills(pal, card_fill(pal), .Idle)
-        }), msg)
+        }), msg.clone())
         v.describe_switch(on)
         v.row("rail", ui.Box {
             h: .Fill, align: .Center, justify: .End, pad: ui.Insets.xy(SETTINGS_ROW_PADDING_PT, 0.0),
@@ -2425,14 +2451,14 @@ priv fn ch_settings_stepper(
                 border: .Some(rim_color(pal, 0.018, 0.11)), border_w: HAIRLINE_PT,
             }),
         }) { mut v =>
-            v.button_box("down", "−", .Fill, .Fill, button, down)
+            v.button_box("down", "−", .Fill, .Fill, button, down.clone())
             v.describe_label("Decrease ${label}")
             v.rect("split", ui.Box {
                 w: .Fixed { pt: HAIRLINE_PT }, h: .Fixed { pt: 12.0 },
                 style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.13)) }),
             })
             v.decorative()
-            v.button_box("up", "+", .Fill, .Fill, button, up)
+            v.button_box("up", "+", .Fill, .Fill, button, up.clone())
             v.describe_label("Increase ${label}")
         }
     }
@@ -2494,7 +2520,7 @@ priv fn draw_segments(
         for i in 0..options.len() {
             let sel = options[i].selected
             v.row_ix(i, ui.Box { w: seg_w, h: .Fill }) { mut v =>
-                v.button_box("btn", options[i].label, seg_w, .Fill, if sel { active_st } else { idle_st }, options[i].msg)
+                v.button_box("btn", options[i].label, seg_w, .Fill, if sel { active_st } else { idle_st }, options[i].msg.clone())
                 v.describe(ch_selection(sel), "")
             }
         }
@@ -2542,7 +2568,7 @@ priv fn small_button_box(mut v: ui.View<BtMsg>, pal: ChPalette) -> ui.Box {
 /// `spoken` names the action in full where the visible label relies on the card around it.
 priv fn draw_small_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spoken: str, msg: BtMsg) {
     v.row(label, small_button_box(mut v, pal)) { mut v =>
-        v.on_click(msg)
+        v.on_click(msg.clone())
         v.describe_label(spoken)
         v.text("label", label, ch_text_style(mut v, ch_ink(pal), 14.0, bt_FACE_UI_MEDIUM))
         v.decorative()
@@ -2575,7 +2601,7 @@ priv fn draw_pick_row(
         pad: ui.Insets.xy(8.0, 0.0),
         style: v.style(st),
     }) { mut v =>
-        v.on_click(msg)
+        v.on_click(msg.clone())
         v.describe(ch_selection(selected), "")
         if theme is .Some(shown) { draw_theme_chip(mut v, shown) }
         v.text_box("label", label, .Fill, .Hug, ch_text_style(
@@ -3648,25 +3674,33 @@ priv fn bt_draw_confirm(
     }
 }
 
-priv fn bt_draw_rename(m: BtWinModel, pal: ChPalette, draft: str, pane: Option<PaneId>, mut v: ui.View<BtMsg>) {
-    let card_w = ch_clamp_dim(m.win_w, 420.0)
+priv fn bt_draw_rename(m: BtWinModel, pal: ChPalette, pane: Option<PaneId>, mut v: ui.View<BtMsg>) {
+    // The compact sheet is sized to its three buttons and a readable single-line field.
+    let card_w = ch_clamp_dim(m.win_w, 310.0)
     v.stack("bt_rename_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.62, light: 0.24 })) { mut v =>
         ch_backdrop(mut v, .CloseOverlay)
         v.col("anchor", ui.Box { h: .Fill, align: .Center, justify: .Center,
             pad: ui.Insets { left: 0.0, top: ch_overlay_top_pad(m), right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("shadow", ch_shadow_box(mut v, pal, card_w, .Hug)) { mut v =>
-                v.col("card", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), style: ch_sheet_style(mut v, pal) }) { mut v =>
+                v.col("card", ui.Box { gap: 10.0, pad: ui.Insets.all(14.0), style: ch_sheet_style(mut v, pal) }) { mut v =>
+                    let heading = if pane is .Some(_) { "Change Terminal Title" } else { "Change Tab Title" }
                     v.describe_dialog()
-                    v.describe_label(if pane is .Some(_) { "Change terminal title" } else { "Change tab title" })
-                    v.text("heading", if pane is .Some(_) { "Change terminal title" } else { "Change tab title" }, ch_text_style(mut v, ch_ink(pal), 16.0, bt_FACE_UI_BOLD))
-                    v.text_box("draft", if draft.is_empty() { "Automatic title ▏" } else { "${draft} ▏" }, .Fill, .Hug,
-                        ch_text_style(mut v, ch_ink(pal), 14.0, bt_FACE_UI_REGULAR))
-                    v.text_box("hint", "Type or paste a name. Return saves. Escape cancels.", .Fill, .Hug,
-                        ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
-                    v.row("buttons", ui.Box { gap: 7.0, align: .Center }) { mut v =>
-                        draw_small_button(mut v, pal, "Cancel", "Cancel rename", .CloseOverlay)
-                        draw_small_button(mut v, pal, "Automatic", "Restore automatic title", .RenameAutomatic)
-                        draw_small_button(mut v, pal, "Save", "Save title", .RenameSave)
+                    v.describe_label(heading)
+                    v.text("heading", heading, ch_text_style(mut v, ch_ink(pal), 15.0, bt_FACE_UI_BOLD))
+                    v.text_box("hint", "Leave blank to restore the default.", .Fill, .Hug,
+                        ch_text_style(mut v, ch_quiet(pal), 12.0, bt_FACE_UI_REGULAR))
+                    let field_style = v.style(ui.Style {
+                        bg: .Some(ch_panel(pal)), color: .Some(ch_ink(pal)),
+                        border: .Some(ch_accent(pal, 1.0)), border_w: 1.5,
+                        corners: .Squircle, radius: 7.0, pad: ui.Insets.xy(8.0, 4.0),
+                        font: ui.Font.sized(14.0, bt_FACE_UI_REGULAR), clip_children: true,
+                    })
+                    v.text_field("title_input", if pane is .Some(_) { "Terminal title" } else { "Tab title" },
+                        m.rename_field, ui.FieldSpec { h: .Fixed { pt: 34.0 }, style: field_style }, |move change| .RenameEdit(move change))
+                    v.row("buttons", ui.Box { gap: 6.0, align: .Center, h: .Fixed { pt: 30.0 } }) { mut v =>
+                        v.button_box("cancel", "Cancel", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .CloseOverlay)
+                        v.button_box("automatic", "Automatic", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .RenameAutomatic)
+                        v.button_box("save", "Save", .Fill, .Fill, ch_confirm_button(mut v, pal, .Proceed), .RenameSave)
                     }
                 }
             }
@@ -3729,7 +3763,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
         match m.overlay {
             .None => {}
             .AgentJobs => bt_draw_agent_panel(m, pal, mut v),
-            .RenameTab { draft, pane, .. } => bt_draw_rename(m, pal, draft, pane, mut v),
+            .RenameTab { pane, .. } => bt_draw_rename(m, pal, pane, mut v),
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Confirm { kind, running_count, title, native_alert } => {
                 if native_alert is .None {
