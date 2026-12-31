@@ -633,7 +633,7 @@ priv fn single_pane_clipboard_policy_from(cfg: BtConfig, status: BtConfigStatus)
     }
 }
 
-priv fn load_single_pane_clipboard_policy(parsed: DmArgs) -> BtClipboardPolicy
+priv fn load_single_pane_config(parsed: DmArgs) -> BtConfig
     needs { std.sys.Env, std.sys.Fs }
 {
     let config_path = match parsed.config_path {
@@ -641,10 +641,11 @@ priv fn load_single_pane_clipboard_policy(parsed: DmArgs) -> BtClipboardPolicy
         .None => cio_default_config_path() ?? "",
     }
     if config_path.is_empty() {
-        return cfg_default().clipboard_write
+        return cfg_default()
     }
     let (cfg, store) = cio_load(config_path)
-    single_pane_clipboard_policy_from(cfg, store.status)
+    cfg.clipboard_write = single_pane_clipboard_policy_from(cfg, store.status)
+    cfg
 }
 
 priv fn dm_dispatch_actions(
@@ -1519,7 +1520,8 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
         return if dm_write_stdout(dm_help_text()) { 0u8 } else { 1u8 }
     }
     let allow_local_reveal: bool = dm_allows_local_reveal(parsed)
-    let clipboard_policy = load_single_pane_clipboard_policy(parsed)
+    let single_cfg: BtConfig = load_single_pane_config(parsed)
+    let clipboard_policy = single_cfg.clipboard_write
     let auth_header: Option<str> = if parsed.mode is DmMode.Remote { auth_env, .. } {
         match dm_resolve_auth_header(auth_env) {
             .Ok(v) => v,
@@ -1575,6 +1577,9 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
     let pane: ui.terminal.PaneState = ui.terminal.PaneState.new(initial_size.rows, initial_size.cols, parsed.theme)
     pane.set_custom_theme(move bt_default_theme(parsed.theme), parsed.theme)
     pane.set_metrics(metrics, dm_FONT_SIZE_PT)
+    pane.cursor_blink_enabled = single_cfg.cursor_blink
+    pane.cursor_width_pt = single_cfg.cursor_width
+    pane.set_default_cursor_shape(single_cfg.cursor_shape)
     pane.bold_face = bold_face
     pane.italic_face = italic_face
     pane.bold_italic_face = bold_italic_face
@@ -3006,6 +3011,7 @@ priv fn bt_apply_pane_config(
     pane.state.bg_alpha = bt_effective_bg_alpha(cfg)
     pane.state.cursor_blink_enabled = cfg.cursor_blink
     pane.state.cursor_width_pt = cfg.cursor_width
+    pane.state.set_default_cursor_shape(cfg.cursor_shape)
     pane.state.copy_on_select = cfg.copy_on_select
     pane.state.set_option_as_alt(bt_effective_option_as_alt(cfg, platform))
     pane.state.mono_face = reg_face
@@ -3366,6 +3372,7 @@ priv fn bt_spawn_pane(
     state.bg_alpha = bt_effective_bg_alpha(app.cfg)
     state.cursor_blink_enabled = app.cfg.cursor_blink
     state.cursor_width_pt = app.cfg.cursor_width
+    state.set_default_cursor_shape(app.cfg.cursor_shape)
     state.copy_on_select = app.cfg.copy_on_select
     state.set_option_as_alt(bt_effective_option_as_alt(app.cfg, app.platform))
     state.mono_face = reg_face
@@ -5142,6 +5149,13 @@ priv fn bt_handle_msg(
             let raw: str = if app.cfg.cursor_blink { "true" } else { "false" }
             bt_persist_field(mut app, win_id, "cursor_blink", raw, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .SetCursorShape(shape) => {
+            if app.cfg.cursor_shape != shape {
+                app.cfg.cursor_shape = shape
+                bt_persist_field(mut app, win_id, "cursor_shape", cfg_cursor_shape_str(shape), true, now_ns)
+                bt_apply_config_all(mut app, mux, now_ns, false)
+            }
         }
         .StepCursorWidth(dir) => {
             let next: f32 = bt_round_2(ch_clamp_f32(app.cfg.cursor_width + dir.to_f32(), CFG_MIN_CURSOR_WIDTH.to_f32(), CFG_MAX_CURSOR_WIDTH.to_f32()))

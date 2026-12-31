@@ -25,6 +25,7 @@ test "cfg_default sets expected field defaults" {
     assert cfg.bell_haptic
     assert cfg.cursor_blink
     assert cfg.cursor_width == 2.0
+    assert cfg.cursor_shape == vt.CursorShape.Block
     assert cfg.headless_agent_sessions
     assert cfg.quick_terminal_hotkey == ""
     assert cfg.keys.len() == 0u64
@@ -380,4 +381,22 @@ test "quick terminal native settings clamp and roundtrip, and Ghostty percentage
     assert imported.config.quick_terminal_position == .Bottom
     assert imported.config.quick_terminal_size == 0.45
     assert imported.warnings.is_empty()
+}
+
+
+test "cursor shape config and Ghostty import use the three supported defaults" {
+    let .Ok(load) = cfg_parse_toml("cursor_shape = \"bar\"\ncursor_width = 5\ncursor_blink = false\n") else { assert false; return }
+    assert load.config.cursor_shape == vt.CursorShape.Bar
+    assert load.warnings.len() == 0u64
+    let .Ok(again) = cfg_parse_toml(cfg_render_toml(load.config)) else { assert false; return }
+    assert again.config == load.config
+    let .Ok(invalid) = cfg_parse_toml("cursor_shape = \"beamish\"\n") else { assert false; return }
+    assert invalid.config.cursor_shape == vt.CursorShape.Block && invalid.warnings.len() == 1u64
+    let .Ok(wrong_type) = cfg_parse_toml("cursor_shape = 1\n") else { assert false; return }
+    assert wrong_type.warnings.len() == 1u64
+    let imported = cfg_import_ghostty("cursor-style = underline\ncursor-style-blink = false\n")
+    assert imported.config.cursor_shape == vt.CursorShape.Underline
+    assert !imported.config.cursor_blink && imported.warnings.len() == 0u64
+    let reset = cfg_import_ghostty("cursor-style = bar\ncursor-style =\n")
+    assert reset.config.cursor_shape == vt.CursorShape.Block
 }

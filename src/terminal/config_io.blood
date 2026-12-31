@@ -187,6 +187,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         bell_haptic: cfg.bell_haptic,
         cursor_blink: cfg.cursor_blink,
         cursor_width: cfg.cursor_width,
+        cursor_shape: cfg.cursor_shape,
         headless_agent_sessions: cfg.headless_agent_sessions,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
         quick_terminal_position: cfg.quick_terminal_position,

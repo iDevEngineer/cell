@@ -65,6 +65,7 @@ priv struct BtConfig {
     priv bell_haptic: bool = true,
     priv cursor_blink: bool = true,
     priv cursor_width: f32 = 2.0,
+    priv cursor_shape: vt.CursorShape = .Block,
     priv headless_agent_sessions: bool = true,
     priv quick_terminal_hotkey: str = "",
     priv quick_terminal_position: BtQuickPosition = .Top,
@@ -138,6 +139,21 @@ priv fn cfg_parse_option_as_alt(raw: str) -> Option<vt.OptionAsAlt> {
         .Some(.Both)
     } else {
         .None
+    }
+}
+
+priv fn cfg_parse_cursor_shape(raw: str) -> Option<vt.CursorShape> {
+    if raw.eq_ignore_ascii_case("block") { .Some(.Block) }
+    else if raw.eq_ignore_ascii_case("bar") { .Some(.Bar) }
+    else if raw.eq_ignore_ascii_case("underline") { .Some(.Underline) }
+    else { .None }
+}
+
+priv fn cfg_cursor_shape_str(shape: vt.CursorShape) -> str {
+    match shape {
+        .Block => "block",
+        .Bar => "bar",
+        .Underline => "underline",
     }
 }
 
@@ -288,6 +304,13 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "cursor_width" => if cfg_parse_toml_f32(val, key, CFG_MIN_CURSOR_WIDTH, CFG_MAX_CURSOR_WIDTH, mut warnings) is .Some(v) {
             cfg.cursor_width = v
+        },
+        "cursor_shape" => match val {
+            .Str(s) => match cfg_parse_cursor_shape(s) {
+                .Some(shape) => cfg.cursor_shape = shape,
+                .None => warnings.push("invalid value for cursor_shape: expected block, bar, or underline"),
+            },
+            _ => warnings.push("invalid value for cursor_shape: expected string"),
         },
         "headless_agent_sessions" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.headless_agent_sessions = v
@@ -587,6 +610,7 @@ priv fn cfg_apply_ghostty_entry(
             "cursor-style-blink" => cfg.cursor_blink = def.cursor_blink,
             "quick-terminal-position" => cfg.quick_terminal_position = def.quick_terminal_position,
             "quick-terminal-size" => cfg.quick_terminal_size = def.quick_terminal_size,
+            "cursor-style" => cfg.cursor_shape = def.cursor_shape,
             "font-feature" => {
                 cfg.font_features.clear()
                 feat_capped = false
@@ -676,6 +700,10 @@ priv fn cfg_apply_ghostty_entry(
             } else {
                 warnings.push("invalid Ghostty value for copy-on-select: expected true, false, or clipboard")
             }
+        },
+        "cursor-style" => match cfg_parse_cursor_shape(val) {
+            .Some(shape) => cfg.cursor_shape = shape,
+            .None => warnings.push("unsupported Ghostty cursor-style: expected block, bar, or underline"),
         },
         "cursor-style-blink" => match cfg_parse_bool_str(val) {
             .Some(b) => cfg.cursor_blink = b,
@@ -923,6 +951,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         bell_haptic,
         cursor_blink,
         cursor_width,
+        cursor_shape,
         headless_agent_sessions,
         quick_terminal_hotkey,
         quick_terminal_position,
@@ -951,6 +980,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         bell_haptic: d_bell_haptic,
         cursor_blink: d_cursor_blink,
         cursor_width: d_cursor_width,
+        cursor_shape: d_cursor_shape,
         headless_agent_sessions: d_headless_agent_sessions,
         quick_terminal_hotkey: d_quick_terminal_hotkey,
         quick_terminal_position: d_quick_terminal_position,
@@ -1025,6 +1055,9 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || !cfg_f32_eq(cursor_width, d_cursor_width) {
         cfg_push_kv_f32(mut out, "cursor_width", cursor_width)
+    }
+    if include_defaults || cursor_shape != d_cursor_shape {
+        cfg_push_kv_str(mut out, "cursor_shape", cfg_cursor_shape_str(cursor_shape))
     }
     if include_defaults || headless_agent_sessions != d_headless_agent_sessions {
         cfg_push_kv_bool(mut out, "headless_agent_sessions", headless_agent_sessions)

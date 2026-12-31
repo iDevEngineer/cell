@@ -123,6 +123,7 @@ test "cfg_clone deep-copies all fields independently" {
         bell_haptic: false,
         cursor_blink: false,
         cursor_width: 5.0,
+        cursor_shape: .Bar,
         headless_agent_sessions: false,
         quick_terminal_hotkey: "ctrl+grave",
         keys: [BtKeybind { chord: "f1", action: "toggle_fullscreen" }],
@@ -323,6 +324,11 @@ test "cio_save_field preserves comments on existing keys and refuses error confi
             .Ok(()) => assert store.status == BtConfigStatus.Loaded,
             .Err(_) => assert false,
         }
+        cfg.cursor_shape = .Underline
+        match cio_save_field(mut store, cfg, "cursor_shape", "underline", true) {
+            .Ok(()) => assert store.status == BtConfigStatus.Loaded,
+            .Err(_) => assert false,
+        }
         cfg.headless_agent_sessions = false
         match cio_save_field(mut store, cfg, "headless_agent_sessions", "false", false) {
             .Ok(()) => assert store.status == BtConfigStatus.Loaded,
@@ -336,6 +342,7 @@ test "cio_save_field preserves comments on existing keys and refuses error confi
                 assert load.config.font_size == 13.0
                 assert !load.config.cursor_blink
                 assert load.config.cursor_width == 6.0
+                assert load.config.cursor_shape == vt.CursorShape.Underline
                 assert !load.config.headless_agent_sessions
             },
             .Err(_) => assert false,

@@ -5,6 +5,9 @@ export BLOOD_TOOLCHAIN=local BLOOD_OFFLINE=1 BLOOD_NO_VERDICT_CACHE=1 BLOOD_JOBS
 cp src/terminal/*.blood .toolchain/blood-0.0.28/apps/bterm/
 tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/terminal/{render,session,workspaces}.blood
 /usr/bin/python3 patches/cursor-width.py
+# Apply the default cursor style to the pristine VT and patched pane sources.
+tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/vt/{screen,terminal,ops}.blood
+/usr/bin/python3 patches/cursor-shape.py
 # Apply the native plain-transparency extension to pristine pinned host sources.
 tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{abi.blood,gpu_abi_tests.blood,mac_shell_tests.blood,mac/ui_types.h,mac/shell_mac.m}
 /usr/bin/python3 patches/window-opacity.py

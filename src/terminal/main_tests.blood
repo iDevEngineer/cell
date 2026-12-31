@@ -219,22 +219,22 @@ test "single-pane clipboard policy loads config values and defaults to deny on c
 
         let missing_path = cio_join_rel(dir, "missing.toml", '/')
         let missing_args = dm_parse_args(["--config", missing_path, "--cmd", "true", "--screenshot", "out.png"])
-        assert load_single_pane_clipboard_policy(missing_args) == .Ask
+        assert load_single_pane_config(missing_args).clipboard_write == .Ask
 
         let cfg_path = cio_join_rel(dir, "config.toml", '/')
         std.sys.Fs.write(cfg_path, std.bytes.of_str("clipboard_write = \"deny\"\n"))?
         let shot_args = dm_parse_args(["--config", cfg_path.clone(), "--cmd", "true", "--screenshot", "out.png"])
-        assert load_single_pane_clipboard_policy(shot_args) == .Deny
+        assert load_single_pane_config(shot_args).clipboard_write == .Deny
 
         let remote_args = dm_parse_args(["--config", cfg_path.clone(), "--ws", "wss://example.com/pty"])
-        assert load_single_pane_clipboard_policy(remote_args) == .Deny
+        assert load_single_pane_config(remote_args).clipboard_write == .Deny
 
         std.sys.Fs.write(cfg_path, std.bytes.of_str("clipboard_write = \"ask\"\n"))?
-        assert load_single_pane_clipboard_policy(remote_args) == .Ask
+        assert load_single_pane_config(remote_args).clipboard_write == .Ask
 
         std.sys.Fs.write(cfg_path, std.bytes.of_str("clipboard_write = [\n"))?
-        assert load_single_pane_clipboard_policy(remote_args) == .Deny
-        assert load_single_pane_clipboard_policy(shot_args) == .Deny
+        assert load_single_pane_config(remote_args).clipboard_write == .Deny
+        assert load_single_pane_config(shot_args).clipboard_write == .Deny
     }
 }
 

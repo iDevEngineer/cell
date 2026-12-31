@@ -209,6 +209,7 @@ priv enum BtMsg {
     ToggleGlass,
     ToggleCursorBlink,
     StepCursorWidth(i32),
+    SetCursorShape(vt.CursorShape),
     ToggleHeadlessAgentSessions,
     StepScrollback(i32),
     ToggleShellIntegration,
@@ -2935,6 +2936,15 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
     v.col("cursor", ui.Box.col(6.0)) { mut v =>
         ch_section_label(mut v, pal, "Cursor")
         v.col("rows", ch_group_box(mut v, pal)) { mut v =>
+            let shape = m.cfg.cursor_shape
+            let shape_opts: [SegOption; 3] = [
+                SegOption { label: "Block", selected: shape == .Block, msg: .SetCursorShape(.Block) },
+                SegOption { label: "Bar", selected: shape == .Bar, msg: .SetCursorShape(.Bar) },
+                SegOption { label: "Underline", selected: shape == .Underline, msg: .SetCursorShape(.Underline) },
+            ]
+            ch_settings_segments(mut v, "cursor_shape", pal, "Default shape", shape_opts,
+                "Terminal apps can override", seg_layout)
+            ch_inset_divider(mut v, "before_blink", pal)
             ch_settings_toggle(mut v, "blink", pal, "Blinking cursor", m.cfg.cursor_blink, .ToggleCursorBlink)
             ch_inset_divider(mut v, "before_width", pal)
             ch_settings_stepper(mut v, "cursor_width", pal, "Cursor width", ch_fmt_pt(m.cfg.cursor_width),
