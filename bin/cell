@@ -689,7 +689,7 @@ def mcp():
             if method == "initialize":
                 requested = params.get("protocolVersion")
                 version = requested if requested in {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"} else "2025-11-25"
-                result = {"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"cell","version":"0.1.0"}}
+                result = {"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"cell","version":"0.1.1"}}
             elif method == "ping": result = {}
             elif method == "tools/list":
                 result = {"tools":[{"name":n,"description":d,"inputSchema":{"type":"object","properties":p,"required":r,"additionalProperties":False}} for n,d,p,r in TOOLS]}

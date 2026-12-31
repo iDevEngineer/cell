@@ -6,9 +6,9 @@
 
 *Built with Blood. Designed for developers. You stay in control.*
 
-**v0.1.0 Alpha · Apple Silicon · Blood v0.0.28**
+**v0.1.1 Alpha · Apple Silicon · Blood v0.0.28**
 
-[Releases](https://github.com/iDevEngineer/cell/releases) · [Build from source](#build-and-launch) · [AI integrations](docs/integrations.md) · [Performance](docs/performance.md)
+[Releases](https://github.com/iDevEngineer/cell/releases) · [Homebrew install](#install-with-homebrew) · [Build from source](#build-and-launch) · [AI integrations](docs/integrations.md) · [Performance](docs/performance.md)
 
 Cell is a native macOS terminal from Synced, built on the [Blood programming language](https://github.com/anomalyco/blood) and its MIT-licensed [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm). It combines everyday terminal productivity with a dedicated execution environment for AI-assisted development and infrastructure work.
 
@@ -102,7 +102,17 @@ See [remote SSH workspaces](docs/remote-ssh.md) for the exact configuration, pub
 
 ## Get started
 
-### Requirements
+### Install with Homebrew
+
+On Apple Silicon macOS 15+, install the official project-maintained, signed and notarised build from the [independent Cell tap](https://github.com/iDevEngineer/homebrew-cell):
+
+```sh
+brew install --cask idevengineer/cell/cell
+```
+
+This installs Cell.app only. If a manually installed copy exists, quit and back it up first; do not force an overwrite. For other installation paths or the optional agent CLI, see [distribution](docs/distribution.md). Upgrade with `brew update` followed by `brew upgrade --cask idevengineer/cell/cell`. The tap is independent of Homebrew's official cask catalogue. Ordinary uninstall retains your local Cell data.
+
+### Build requirements
 
 - Apple Silicon Mac, with macOS 15 or later declared in the app bundle. Compatibility is currently verified on the development Mac, not across every macOS release.
 - Build tools: Xcode command-line tools (including Swift), system Python 3 and the pinned Blood toolchain, fetched and checksum-verified by the build script.
@@ -195,7 +205,7 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure and [performance evidence](docs/performance.md) for measured comparison and profiling limitations. No unmeasured speed improvement is claimed.
 
-**Release alpha: v0.1.0, build 24.** Build 24 passed 273 regression tests (one optional native GUI case is exercised separately). Two last parser/snapshot optimisation experiments produced no consistent throughput gain and were reverted, retaining the tested engine. See [performance evidence](docs/performance.md). The preceding build 23 release-quality verification follows. On 31 December 2026, 270 regression tests passed (209 native terminal tests, 4 native macOS host tests, 2 Blood policy tests, 55 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. The build 23 release-quality pass additionally verified concurrent eight-pane output, abrupt native restart, broker crash-safe supervision and a relocated signed standalone package; see [release stability evidence](docs/release-stability.md) and [distribution](docs/distribution.md). The native context menu was exercised on a disposable window, including split placement, read-only state, terminal title saving, Inspector, emulator reset and closing the split. The system AutoFill submenu was observed without selecting or retrieving any credentials. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the two built-in client integrations without model calls. See the [client-specific verification details](docs/integrations.md#verify-locally-without-model-calls).
+**v0.1.1 Alpha, build 25:** Adds reviewed Alacritty and static WezTerm configuration migration. The native import workflow preserves existing Cell approval settings, uses an explicit preview and numbered backup, and never evaluates Lua or follows external includes. The import PR passed 291 local regression checks, ten terminal compatibility checks, optional native session restart, and a clean Apple Silicon GitHub build and package verification. See [migration documentation](docs/terminal-imports.md) and [verification evidence](docs/release-stability.md) for the earlier release-quality pass. Performance measurements and limitations are recorded separately in the [technical performance notes](docs/performance.md).
 
 To reproduce the standard suite and the client-specific integration checks, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
 
@@ -210,6 +220,10 @@ To reproduce the standard suite and the client-specific integration checks, buil
 Cell is an experimental **alpha**, exploring what an AI-native terminal can be. It is not production-hardened or cross-platform. Public binary distribution is tracked separately on the release page, with verification and platform limitations. Broader terminal compatibility and remaining sustained-output bottlenecks are future work. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
 
 Further documentation: [Session recovery](docs/restore.md) · [Cursor settings](docs/cursor-width.md) · [Remote SSH safety](docs/remote-ssh.md).
+
+## Contributing
+
+See [contribution guidelines](CONTRIBUTING.md) for development and pull requests, and the [security policy](SECURITY.md) for private vulnerability reporting.
 
 ## Credits
 

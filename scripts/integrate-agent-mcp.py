@@ -129,7 +129,7 @@ def dispatch(scope, req):
         requested = params.get("protocolVersion")
         chosen = requested if requested in PROTOCOLS else "2025-11-25"
         result = {"protocolVersion": chosen, "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "cell-scoped", "version": "0.1.0"},
+                  "serverInfo": {"name": "cell-scoped", "version": "0.1.1"},
                   "instructions": EXECUTION_INSTRUCTIONS}
     elif method == "ping":
         result = {}
