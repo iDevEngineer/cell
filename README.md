@@ -1,5 +1,7 @@
 # Cell
 
+<img src="assets/icon.png" alt="Cell app icon: a red blood cell with a terminal prompt" width="112">
+
 **A native terminal for humans and AI agents.**
 
 *Built with Blood. Designed for developers. You stay in control.*
@@ -178,7 +180,7 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure. No comparative speed claim is made for this release.
 
-**Current local alpha: v0.1.0, build 12.** On 31 December 2026, 225 regression tests passed (180 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
+**Current local alpha: v0.1.0, build 13.** On 31 December 2026, 225 regression tests passed (180 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
 
 To reproduce the standard suite, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
 

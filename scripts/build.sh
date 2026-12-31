@@ -30,7 +30,7 @@ mkdir -p dist/Cell.app/Contents/Resources/fonts
 cp assets/fonts/*.ttf assets/fonts/OFL.txt dist/Cell.app/Contents/Resources/fonts/
 mkdir -p dist/Cell.app/Contents/Resources/fonts/mono
 cp assets/fonts/mono/*.ttf dist/Cell.app/Contents/Resources/fonts/mono/
-swift -module-cache-path dist/swift-cache assets/icon.swift dist/icon.png
+sips -z 1024 1024 assets/icon.png --out dist/icon.png >/dev/null
 mkdir -p dist/Cell.iconset
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" dist/icon.png --out "dist/Cell.iconset/icon_${size}x${size}.png" >/dev/null
