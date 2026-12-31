@@ -274,6 +274,7 @@ priv struct BtWinModel {
     overlay: BtOverlay,
     settings: Option<BtSettingsPane> = .None,
     settings_focused: bool = false,
+    settings_preferred_height: Option<f32> = .None,
     palette_entries: Vec<BtPaletteEntry>,
     palette_filtered: Vec<u64>,
     config_error: str,
@@ -3341,6 +3342,8 @@ priv fn ch_settings_body(
     }
 }
 
+priv const SETTINGS_GRIP_PT: f32 = 10.0
+
 /// Height reserved by the settings dock, with room left for a working terminal.
 priv fn bt_settings_height(m: BtWinModel) -> f32 {
     if m.settings is .None || !std.f32.is_finite(m.win_h) { return 0.0 }
@@ -3348,20 +3351,31 @@ priv fn bt_settings_height(m: BtWinModel) -> f32 {
     // On very small windows keep the compact header reachable, without covering
     // the terminal. Large windows have room for the entire settings body.
     let reserve = std.f32.min(120.0, available * 0.30)
-    let preferred = std.f32.min(550.0, std.f32.max(340.0, available * 0.60))
-    std.f32.max(0.0, std.f32.min(preferred, available - reserve))
+    let default_h = std.f32.min(550.0, std.f32.max(340.0, available * 0.60))
+    let preferred = m.settings_preferred_height ?? default_h
+    std.f32.max(0.0, std.f32.min(std.f32.max(160.0, preferred), available - reserve))
 }
 
 priv fn bt_draw_settings(m: BtWinModel, pal: ChPalette, tab: BtSettingsTab, dock_h: f32, mut v: ui.View<BtMsg>) {
     let inner_width = std.f32.max(1.0, m.win_w)
-    let inner_height = std.f32.max(1.0, dock_h - HAIRLINE_PT)
+    let grip_h = std.f32.min(SETTINGS_GRIP_PT, dock_h)
+    let inner_height = std.f32.max(1.0, dock_h - grip_h)
     let use_sidebar = inner_width >= SETTINGS_SIDEBAR_MIN_WIDTH_PT && inner_height >= SETTINGS_SIDEBAR_MIN_HEIGHT_PT
     let side_base = sidebar_fill(pal)
     v.col("bt_settings_dock", ui.Box {
         h: .Fixed { pt: dock_h }, w: .Fill,
         style: v.style(ui.Style { bg: .Some(side_base), clip_children: true }),
     }) { mut v =>
-        ch_hairline_h(mut v, "dock_divider", pal, 0.35)
+        v.row("dock_divider", ui.Box {
+            h: .Fixed { pt: grip_h }, w: .Fill, align: .Center, justify: .Center,
+            style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.10)) }),
+        }) { mut v =>
+            v.rect("grip", ui.Box {
+                w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 3.0 },
+                style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.65)), corners: .Squircle, radius: 2.0 }),
+            })
+            v.decorative()
+        }
         if use_sidebar {
             let pane_w = inner_width - SETTINGS_SIDEBAR_WIDTH_PT - SETTINGS_PANE_INSET_PT
             let width = std.f32.max(1.0, pane_w - 2.0 * SETTINGS_BODY_PADDING_PT)

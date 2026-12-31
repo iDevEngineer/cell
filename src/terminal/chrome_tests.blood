@@ -1367,7 +1367,7 @@ test "appearance theme filter follows active polarity and segmented/slider contr
 
     // Light mode defaults to the Light segment with Blood Light (index 1) immediately visible.
     let m = cht_model()
-    m.win_h = 800.0
+    m.win_h = 860.0
     m.is_dark = false
     m.theme = ui.terminal.Theme.light()
     m.settings = .Some(BtSettingsPane { tab: .Appearance })
@@ -1778,5 +1778,72 @@ test "settings dock reserves terminal space and is never a modal dialog" {
         let (nodes, bytes) = pack_scene_a11y(scene)
         assert cht_count_role_label(nodes.view_of(), bytes.view_of(), .Dialog, "Settings") == 0u64
         assert cht_count_role_label(nodes.view_of(), bytes.view_of(), .Group, "Settings") == 1u64
+    }
+}
+
+test "settings divider captures a drag and resizes the actual workspace within safe limits" {
+    provide { tls.Unaudited } {
+    let text = ui.OutlineText {}
+    provide {
+        ui.WindowHost,
+        pty.PtySys,
+        std.os.Libc,
+        std.sys.Env.Test,
+        std.sys.Fs.Empty,
+        std.sys.Process.Test,
+        std.sys.Net.Live,
+        std.sys.Poll.Test,
+        std.sys.Random.Fixed,
+        std.sys.TlsRoots.Empty,
+        http.LiteralLookup,
+        ui.desktop.Host.Memory,
+        std.Log.Null,
+        std.sys.Clock.Fixed,
+    } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.settings = .Some(BtSettingsPane { tab: .Appearance })
+        app.wins[0].model.win_h = 800.0
+        app.wins[0].scene.input_with(mut app.wins[0].model, .Resize { width: app.wins[0].model.win_w, height: 800.0 }, bt_draw_window, bt_on_msg)
+        app.wins[0].scene.prefer(.Instant)
+        cht_step_win(mut app.wins[0], text)
+        let original = bt_settings_height(app.wins[0].model)
+        let root = ui.key("bt_root").child("bt_main")
+        let .Some(grip) = app.wins[0].scene.rect_of(root.child("bt_settings_dock").child("dock_divider")) else { assert false; return }
+        let x = bt_pt_to_fx(grip.x + grip.w * 0.5)
+        let y = bt_pt_to_fx(grip.y + grip.h * 0.5)
+        let _ = bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_MOVE, 0, x, y), "", mux, 1)
+        assert bt_desired_cursor(app.wins[0]) == .ResizeNS
+        assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_DOWN, 0, x, y), "", mux, 2)
+        assert app.wins[0].settings_drag_offset is .Some(_)
+        assert app.wins[0].pane_buttons_down == 0u8
+        assert !app.wins[0].bar_press_active
+        assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_MOVE, 0, x, y - 1600), "", mux, 3)
+        assert (bt_settings_height(app.wins[0].model) - original - 100.0).abs() < 0.1
+        app.wins[0].scene.invalidate()
+        cht_step_win(mut app.wins[0], text)
+        let .Some(term) = app.wins[0].scene.rect_of(root.child("bt_ws_stack")) else { assert false; return }
+        let .Some(dock) = app.wins[0].scene.rect_of(root.child("bt_settings_dock")) else { assert false; return }
+        assert (term.h - bt_ws_bounds(app.wins[0].model).h).abs() < 0.1
+        assert (term.bottom() - dock.y).abs() < 0.1
+        assert (dock.h - original - 100.0).abs() < 0.1
+        assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_MOVE, 0, x, -16000), "", mux, 4)
+        assert bt_ws_bounds(app.wins[0].model).h >= 119.9
+        assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_UP, 0, x, 16000), "", mux, 5)
+        assert app.wins[0].settings_drag_offset is .None
+        assert bt_settings_height(app.wins[0].model) == 160.0
+        assert app.wins[0].pane_buttons_down == 0u8
+        bt_open_settings(mut app.wins[0])
+        assert bt_settings_height(app.wins[0].model) == 0.0
+        bt_open_settings(mut app.wins[0])
+        assert bt_settings_height(app.wins[0].model) == 160.0
+        let yy = bt_pt_to_fx(645.0)
+        assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_DOWN, 0, x, yy), "", mux, 6)
+        assert app.wins[0].settings_drag_offset is .Some(_)
+        assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_BLUR, 0, 0, 0), "", mux, 7)
+        assert app.wins[0].settings_drag_offset is .None
+    }
     }
 }
