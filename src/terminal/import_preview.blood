@@ -25,6 +25,10 @@ priv fn cio_find_import(source: BtImportSource) -> Option<str> needs { std.sys.E
     if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(xdg) {
         let p = cio_join_rel(xdg, rel, '/')
         if cio_path_exists(p) { return .Some(p) }
+        if source is .Alacritty {
+            let flat = cio_join_rel(xdg, "alacritty.toml", '/')
+            if cio_path_exists(flat) { return .Some(flat) }
+        }
     }
     if std.sys.Env.var_non_empty("HOME") is .Some(home) {
         if source is .WezTerm {
@@ -56,7 +60,7 @@ priv fn cio_prepare_import(source: BtImportSource, source_path: str, store: BtCo
     }
     let imported = match move parsed {
         .Ok(load) => load,
-        .Err(msg) => return .Err(msg),
+        .Err(msg) => return .Err(msg.clone()),
     }
     let BtConfigLoad { config, warnings } = move imported
     if config.keys.len() > 384u64 { return .Err("Too many imported shortcut overrides for a safe preview") }
@@ -115,7 +119,7 @@ priv fn cio_import_backup_path(path: str) -> Result<str, str> needs { std.sys.Fs
         match cio_lstat_checked(candidate, "Cannot inspect import backup: ") {
             .Ok(.None) => return .Ok(candidate),
             .Ok(.Some(_)) => {},
-            .Err(msg) => return .Err(msg),
+            .Err(msg) => return .Err(msg.clone()),
         }
     }
     .Err("Too many import backups; move old backups before importing again")
@@ -136,13 +140,13 @@ priv fn cio_apply_import(mut store: BtConfigStore, cfg: BtConfig, move p: BtImpo
                 .TransientErr(msg) | .PermanentErr(msg) => return .Err(msg),
             }
         },
-        .Err(msg) => return .Err(msg),
+        .Err(msg) => return .Err(msg.clone()),
     }
     // The target may be a dotfile symlink. Refuse a destination which
     // aliases the import source, even when the source itself is a symlink.
     let target = match cio_inspect_write_target(store.path, .Some(p.source_path.clone())) {
         .Ok(path) => path,
-        .Err(msg) => return .Err(msg),
+        .Err(msg) => return .Err(msg.clone()),
     }
     if cio_stat(target).exists && cio_stat(target) == cio_stat(p.source_path) {
         return .Err("Cell config aliases the import source; refusing to write")
@@ -150,21 +154,21 @@ priv fn cio_apply_import(mut store: BtConfigStore, cfg: BtConfig, move p: BtImpo
     if p.stamp.exists {
         let bak = match cio_import_backup_path(store.path) {
             .Ok(path) => path,
-            .Err(msg) => return .Err(msg),
+            .Err(msg) => return .Err(msg.clone()),
         }
         match cio_inspect_write_target(store.path, .Some(bak.clone())) {
             .Ok(_) => {},
-            .Err(msg) => return .Err(msg),
+            .Err(msg) => return .Err(msg.clone()),
         }
         match cio_backup_file(target, bak) {
             .Ok(()) => {},
-            .Err(msg) => return .Err(msg),
+            .Err(msg) => return .Err(msg.clone()),
         }
     }
     let BtImportPreview { cfg: next, warnings, .. } = move p
     match cio_write_resolved(mut store, target, cfg_render_toml(next), .Loaded) {
         .Ok(()) => {},
-        .Err(msg) => return .Err(msg),
+        .Err(msg) => return .Err(msg.clone()),
     }
     store.warnings = move warnings
     .Ok(move next)

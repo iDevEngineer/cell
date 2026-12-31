@@ -62,3 +62,54 @@ test "preview backup paths never overwrite previous backups" {
         assert std.sys.Fs.read_text(existing)? == "prior backup"
     }
 }
+
+test "native import message routes preview cancel and apply for both sources" {
+    provide { tls.Disabled, MultiPaneLayers } {
+        provide { std.sys.SystemFs } {
+            let dir = ciot_temp_dir("terminal-import-native-routing")?
+            defer { let _ = ciot_remove_tree(dir) }
+            std.sys.Env.Test.set("HOME", dir)
+            std.sys.Env.Test.set("XDG_CONFIG_HOME", dir)
+            let ap = cio_join_rel(dir, "alacritty", '/')
+            let wp = cio_join_rel(dir, "wezterm", '/')
+            std.sys.Fs.make_dir_all(ap)?
+            std.sys.Fs.make_dir_all(wp)?
+            let alafile = cio_join_rel(ap, "alacritty.toml", '/')
+            let wezfile = cio_join_rel(wp, "wezterm.lua", '/')
+            std.sys.write_text(alafile, "[font]\nsize = 18.0\n")?
+            std.sys.write_text(wezfile, "local config = {}\nconfig.font_size = 16\nconfig.default_cursor_style = 'SteadyBar'\nreturn config")?
+            let cfgpath = cio_join_rel(dir, "config.toml", '/')
+            let original = "font_size = 14.0\nclipboard_write = \"deny\"\n"
+            std.sys.write_text(cfgpath, original)?
+            let (cfg, store) = cio_load(cfgpath)
+            let mux: BtMux = BtMux.None
+            defer bt_mux_release(move mux)
+            let .Some(app) = dmtm_bt_app() else { assert false; return }
+            defer bt_consume_app(move app)
+            app.cfg = move cfg
+            app.cfg_store = move store
+            app.wins[0u64].model.cfg = cfg_clone(app.cfg)
+            bt_handle_msg(mut app, 1u64, .ImportTerminal(.Alacritty), mux, 10u64)
+            assert bt_overlay_is_confirm_kind(app.wins[0u64].model.overlay, .ImportTerminal(.Alacritty))
+            assert app.wins[0u64].pending_import is .Some(_)
+            assert std.sys.Fs.read_text(cfgpath)? == original
+            bt_handle_msg(mut app, 1u64, .ConfirmCancel, mux, 11u64)
+            assert app.wins[0u64].pending_import is .None
+            assert std.sys.Fs.read_text(cfgpath)? == original
+            bt_handle_msg(mut app, 1u64, .ImportTerminal(.Alacritty), mux, 12u64)
+            bt_handle_msg(mut app, 1u64, .ConfirmAccept, mux, 13u64)
+            assert app.cfg.font_size == 18.0
+            assert app.cfg.clipboard_write is .Deny
+            assert std.sys.Fs.read_text(std.text.concat(cfgpath, ".import-1.bak"))? == original
+            let first = std.sys.Fs.read_text(cfgpath)?
+            bt_handle_msg(mut app, 1u64, .ImportTerminal(.WezTerm), mux, 14u64)
+            assert bt_overlay_is_confirm_kind(app.wins[0u64].model.overlay, .ImportTerminal(.WezTerm))
+            assert std.sys.Fs.read_text(cfgpath)? == first
+            bt_handle_msg(mut app, 1u64, .ConfirmAccept, mux, 15u64)
+            assert app.cfg.font_size == 16.0
+            assert app.cfg.cursor_shape is .Bar
+            assert app.cfg.clipboard_write is .Deny
+            assert std.sys.Fs.read_text(std.text.concat(cfgpath, ".import-2.bak"))? == first
+        }
+    }
+}
