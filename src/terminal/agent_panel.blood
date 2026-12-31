@@ -1,0 +1,448 @@
+/// Native Cell agent panel. The existing local broker remains the single authority
+/// for workspace isolation, approvals, execution and cancellation.
+namespace bterm
+
+@derive(std.Json, std.Eq)
+priv struct AgentWorkspace {
+    name: str,
+    path: str,
+    activity: str = "",
+}
+
+@derive(std.Json, std.Eq)
+priv struct AgentJob {
+    id: str,
+    workspace: str,
+    command: str,
+    state: str,
+    created: str,
+    updated: str,
+    exit: str,
+    elapsed: str,
+    output_bytes: str = "0",
+    truncated: bool = false,
+    remote_completion_unknown: bool = false,
+    active: bool,
+    cancel_requested: bool,
+}
+
+@derive(std.Json, std.Eq)
+priv struct AgentSession {
+    workspace: str,
+    client: str,
+    id: str,
+    attached: bool,
+    state: str,
+}
+
+@derive(std.Json, std.Eq)
+priv struct AgentSSHHost {
+    workspace: str,
+    alias: str,
+    address: str,
+    port: u64,
+    user: str,
+    fingerprint: str,
+    identity: str,
+}
+
+@derive(std.Json, std.Eq)
+priv struct AgentDashboard {
+    workspaces: Vec<AgentWorkspace> = [],
+    jobs: Vec<AgentJob> = [],
+    sessions: Vec<AgentSession> = [],
+    ssh_hosts: Vec<AgentSSHHost> = [],
+    selected: str = "",
+    stdout: str = "",
+    stderr: str = "",
+}
+
+@derive(Copy, Eq, Show)
+priv enum AgentEdit { None, Workspace, Command, SSHHost, SSHCommand, SSHRemove }
+
+priv struct AgentPanel {
+    snapshot: AgentDashboard = AgentDashboard {},
+    workspace: str = "",
+    selected: str = "",
+    edit: AgentEdit = .None,
+    draft_name: str = "",
+    draft_argv: str = "[\"/bin/echo\",\"Hello from Cell\"]",
+    notice: str = "",
+    last_poll_ns: u64 = 0u64,
+}
+
+priv fn ap_valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64u64 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (i > 0u64 && (c == '-' || c == '_'))) { return false }
+    }
+    true
+}
+
+priv fn ap_valid_job(id: str) -> bool {
+    if id.len() != 32u64 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+priv fn ap_root(home: str) -> str {
+    if home.is_empty() { return "" }
+    std.path.join(home, "Projects/personal/cell")
+}
+
+priv fn ap_workspace_path(home: str, name: str) -> str {
+    if !ap_valid_name(name) || home.is_empty() { return "" }
+    std.path.join(std.path.join(ap_root(home), "workspaces"), name)
+}
+
+@derive(std.Json)
+priv struct AgentBrokerError { error: str }
+
+priv fn ap_broker(home: str, args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+    if home.is_empty() { return .Err("Home folder unavailable") }
+    let cmd = std.sys.command("/usr/bin/python3")
+    cmd.args.push(std.path.join(ap_root(home), "bin/cell"))
+    for arg in args { cmd.args.push(arg.clone()) }
+    cmd.timeout_ns = 2_500_000_000u64
+    let response = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => return .Err("Could not reach the local Cell broker"),
+    }
+    if response.status is .Code { code: 0u8 } {
+        if response.stdout.len() > 256_000u64 { return .Err("Broker response exceeded display limit") }
+        .Ok(response.stdout)
+    } else {
+        if response.stderr.len() <= 4096u64 {
+            let err = try { std.json.decode<AgentBrokerError>(response.stderr)? } catch { std.json.Bad { .. } => return .Err("Broker rejected request or timed out; use Cell CLI for details") }
+            return .Err(bt_sanitize_single_line(err.error, 300u64))
+        }
+        .Err("Broker rejected request or timed out; use Cell CLI for details")
+    }
+}
+
+priv fn ap_refresh(mut panel: AgentPanel, home: str, now: u64) -> bool needs { std.sys.Process } {
+    panel.last_poll_ns = now
+    let selected = panel.selected.clone()
+    let raw = match ap_broker(home, ["dashboard", selected]) {
+        .Ok(s) => s,
+        .Err(error) => {
+            panel.notice = error
+            return true
+        },
+    }
+    let next = try { std.json.decode<AgentDashboard>(raw)? } catch {
+        std.json.Bad { .. } => { panel.notice = "Invalid broker response"; return true },
+    }
+    let changed = !(panel.snapshot == next)
+    panel.snapshot = move next
+    if panel.selected.is_empty() || !ap_valid_job(panel.selected) {
+        panel.selected = panel.snapshot.selected.clone()
+    } else if panel.snapshot.selected != panel.selected {
+        panel.selected = ""
+    }
+    let found = false
+    for w in panel.snapshot.workspaces {
+        if w.name == panel.workspace { found = true }
+    }
+    if !found && panel.snapshot.workspaces.len() > 0u64 {
+        panel.workspace = panel.snapshot.workspaces[0u64].name.clone()
+        return true
+    }
+    changed
+}
+
+priv fn ap_append(mut panel: AgentPanel, text: str) {
+    match panel.edit {
+        .Workspace => {
+            let candidate = std.text.concat(panel.draft_name, text)
+            if candidate.len() <= 64u64 { panel.draft_name = candidate }
+        },
+        .Command | .SSHHost | .SSHCommand | .SSHRemove => {
+            let candidate = std.text.concat(panel.draft_argv, text)
+            let limit: u64 = if panel.edit is .Command { 1800u64 } else { 4096u64 }
+            if candidate.len() <= limit { panel.draft_argv = candidate }
+        },
+        .None => {},
+    }
+}
+
+priv fn ap_backspace(mut panel: AgentPanel) {
+    match panel.edit {
+        .Workspace => panel.draft_name = bt_pop_utf8_scalar(panel.draft_name),
+        .Command | .SSHHost | .SSHCommand | .SSHRemove => panel.draft_argv = bt_pop_utf8_scalar(panel.draft_argv),
+        .None => {},
+    }
+}
+
+priv fn ap_quote(value: str) -> str {
+    // POSIX single-quoted string, trusted local script path and validated workspace.
+    let out: str = "'"
+    for i in 0..value.len() {
+        if value.byte(i) == 39u8 {
+            out.push("'\\''")
+        } else {
+            // Path bytes are preserved by accumulating contiguous slices below.
+            if (value.byte(i) & 0xC0u8) == 0x80u8 { continue }
+            let end = i + 1u64
+            while end < value.len() && (value.byte(end) & 0xC0u8) == 0x80u8 { end += 1u64 }
+            out.push(value[i..end])
+        }
+    }
+    out.push("'")
+    out
+}
+
+priv fn ap_agent_command(home: str, client: str, name: str, existing_only: bool) -> str {
+    if !ap_valid_name(name) || home.is_empty() || !(client == "codex" || client == "claude") { return "" }
+    let script = std.path.join(ap_root(home), "scripts/agent-session")
+    let action = if existing_only { "attach-existing" } else { "attach" }
+    "exec ${ap_quote(script)} ${action} ${ap_quote(client)} ${ap_quote(name)}"
+}
+
+test "agent panel accepts only managed project and job identifiers" {
+    assert ap_valid_name("demo-1")
+    assert !ap_valid_name("../escape")
+    assert !ap_valid_name("a;rm")
+    assert !ap_valid_name("")
+    assert ap_valid_job("0123456789abcdef0123456789abcdef")
+    assert !ap_valid_job("../0123456789abcdef0123456789abcdef")
+    assert ap_workspace_path("/Users/demo", "project") == "/Users/demo/Projects/personal/cell/workspaces/project"
+    assert ap_agent_command("/Users/demo", "codex", "demo", false) == "exec '/Users/demo/Projects/personal/cell/scripts/agent-session' attach 'codex' 'demo'"
+    assert ap_agent_command("/Users/demo","other","demo", false) == ""
+    assert ap_agent_command("/Users/demo", "claude", "demo", true) == "exec '/Users/demo/Projects/personal/cell/scripts/agent-session' attach-existing 'claude' 'demo'"
+}
+
+/// Split display output without giving escape sequences to the terminal renderer.
+priv fn ap_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start: u64 = 0u64
+    let pos: u64 = 0u64
+    while pos < text.len() && lines.len() < 160u64 {
+        if text.byte(pos) == 10u8 {
+            lines.push(ch_truncate_utf8(text[start..pos].clone(), 180u64))
+            start = pos + 1u64
+        }
+        pos += 1u64
+    }
+    if start < text.len() && lines.len() < 160u64 { lines.push(ch_truncate_utf8(text[start..].clone(), 180u64)) }
+    lines
+}
+
+priv fn ap_status_label(job: AgentJob) -> str {
+    if job.cancel_requested && job.active { return "Cancelling" }
+    match job.state {
+        "queued_approval" => "Approval queued",
+        "awaiting_approval" => "Awaiting approval",
+        "running" => "Running",
+        "completed" => if job.exit == "0" { "Completed" } else { "Exit ${job.exit}" },
+        "denied" => "Denied",
+        "cancelled" => "Cancelled",
+        "timed_out" => "Timed out",
+        "failed" => if job.exit.is_empty() { "Failed" } else { "Failed (exit ${job.exit})" },
+        _ => "Failed / unknown",
+    }
+}
+
+priv fn ap_draw_draft(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette) {
+    let panel = m.agent_panel
+    let editing = !(panel.edit is .None)
+    if editing {
+        let is_name = panel.edit is .Workspace
+        let title = match panel.edit {
+            .Workspace => "New isolated workspace",
+            .SSHHost => "Request SSH host registration (JSON)",
+            .SSHCommand => "Request exact remote SSH command (JSON)",
+            .SSHRemove => "Request SSH host removal (alias)",
+            _ => "Request exact command (JSON argument array)",
+        }
+        let help = match panel.edit {
+            .Workspace => "Lowercase letters, numbers, hyphens and underscores.",
+            .SSHHost => "Paste alias, address (IPv4), port, user, host_key (verified public key), identity (key filename).",
+            .SSHCommand => "Paste JSON with alias, argv, optional timeout. Review the exact SSH target in the native approval.",
+            .SSHRemove => "Enter the host alias. Approval removes its registration, not remote files.",
+            _ => "Type or paste a JSON array. A native approval is required before execution.",
+        }
+        let draft = if is_name { panel.draft_name.clone() } else { panel.draft_argv.clone() }
+        v.col("draft", ui.Box { gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(card_style(pal)) }) { mut v =>
+            v.text("label", title, ch_text_style(mut v, ch_ink(pal), 13.0, bt_FACE_UI_BOLD))
+            v.text_box("input", "${ch_truncate_utf8(draft, 160u64)} ▏", .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MONO))
+            v.text_box("help", help, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+            v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                draw_small_button(mut v, pal, "Cancel", "Cancel edit", .AgentStopEdit)
+                draw_small_button(mut v, pal, "Clear", "Clear draft", .AgentClearDraft)
+                draw_small_button(mut v, pal, "Paste", "Paste clipboard into draft", .AgentPasteDraft)
+                draw_small_button(mut v, pal, if is_name { "Create workspace" } else { "Request approval" }, title, .AgentSubmit)
+            }
+        }
+    }
+}
+
+priv fn ap_draw_output(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, content: str) {
+    let lines = ap_lines(content)
+    v.col(key, ui.Box { gap: 3.0, pad: ui.Insets.all(9.0), style: v.style(card_style(pal)) }) { mut v =>
+        ch_section_label(mut v, pal, if key == "stdout" { "Standard output" } else { "Standard error" })
+        if lines.is_empty() {
+            v.text("empty", "No output yet", ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+        } else {
+            for i in 0..lines.len() {
+                v.col_ix(i, ui.Box.col(0.0)) { mut v =>
+                    v.text_box("line", lines[i], .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+                }
+            }
+        }
+    }
+}
+
+priv fn bt_draw_agent_panel(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let panel = m.agent_panel
+    let card_w = ch_clamp_dim(m.win_w, 840.0)
+    let card_h = ch_clamp_dim(m.win_h - ch_overlay_top_pad(m), 620.0)
+    let wide = card_w > 530.0
+    v.stack("bt_agent_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.62, light: 0.24 })) { mut v =>
+        ch_backdrop(mut v, .CloseOverlay)
+        v.col("anchor", ui.Box {
+            h: .Fill, align: .Center, justify: .Center,
+            pad: ui.Insets { left: 0.0, top: ch_overlay_top_pad(m), right: 0.0, bottom: 0.0 },
+        }) { mut v =>
+            v.col("shadow", ch_shadow_box(mut v, pal, card_w, .Fixed { pt: card_h })) { mut v =>
+                v.col("card", ui.Box { h: .Fill, style: ch_sheet_style(mut v, pal) }) { mut v =>
+                    v.describe_dialog()
+                    v.describe_label("Cell AI jobs")
+                    v.row("header", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                        v.col("heading", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                            v.text("title", "AI Command Centre", ch_text_style(mut v, ch_ink(pal), 18.0, bt_FACE_UI_BOLD))
+                            v.text("subtitle", "Project sessions · local jobs offline · approved remote SSH", ch_text_style(mut v, ch_quiet(pal), 10.0, bt_FACE_UI_REGULAR))
+                        }
+                        draw_small_button(mut v, pal, "Refresh", "Refresh job list", .AgentRefresh)
+                        draw_small_button(mut v, pal, "Close", "Close AI jobs panel", .CloseOverlay)
+                    }
+                    ch_hairline_h(mut v, "line", pal, 0.10)
+                    v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                        if !panel.notice.is_empty() {
+                            v.text_box("notice", panel.notice, .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 11.0, bt_FACE_UI_MEDIUM))
+                        }
+                        v.col("projects", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(card_style(pal)) }) { mut v =>
+                            v.row("section", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                                v.text_box("label", "PROJECT WORKSPACES", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_BOLD))
+                                draw_small_button(mut v, pal, "+ Workspace", "Create isolated workspace", .AgentNewWorkspace)
+                            }
+                            if panel.snapshot.workspaces.is_empty() {
+                                v.text("empty", "Create a workspace to get started.", ch_text_style(mut v, ch_quiet(pal), 12.0, bt_FACE_UI_REGULAR))
+                            } else {
+                                v.scroll("project_list", ui.Box { max_h: 103.0 }) { mut v =>
+                                    for i in 0..panel.snapshot.workspaces.len() {
+                                        let w = panel.snapshot.workspaces[i]
+                                        let selection: RowSelection = if w.name == panel.workspace { .Selected } else { .Idle }
+                                        draw_pick_row(mut v, pal, i, "${w.name} · ${w.activity}", selection, .AgentSelectWorkspace(i), .None, 26.0)
+                                    }
+                                }
+                                if !panel.snapshot.sessions.is_empty() {
+                                    ch_section_label(mut v, pal, "LIVE AGENT SESSIONS")
+                                    for i in 0..panel.snapshot.sessions.len() {
+                                        let session = panel.snapshot.sessions[i]
+                                        v.col_ix(i, ui.Box.col(0.0)) { mut v =>
+                                            v.text("session", "${session.workspace} · ${session.client} · ${if session.attached { "Attached" } else { "Detached" }}", ch_text_style(mut v, ch_ink(pal), 12.0, bt_FACE_UI_REGULAR))
+                                        }
+                                    }
+                                    v.text_box("reconnect", if m.cfg.headless_agent_sessions { "Background sessions do not open tabs. Select a workspace and use Attach to view an existing session." } else { "Close tab/app or Ctrl+B then d to detach. Select a workspace and use its Codex/Claude button to reconnect." }, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                }
+                                if !panel.workspace.is_empty() {
+                                    v.row("tools", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                                        draw_small_button(mut v, pal, "Human terminal", "Open human shell in selected workspace", .AgentHuman)
+                                        if m.cfg.headless_agent_sessions {
+                                            draw_small_button(mut v, pal, "Start Codex", "Start Codex in background without opening a tab", .AgentCodex)
+                                            draw_small_button(mut v, pal, "Start Claude", "Start Claude Code in background without opening a tab", .AgentClaude)
+                                        } else {
+                                            draw_small_button(mut v, pal, "Codex", "Start or reconnect to managed Codex session", .AgentCodex)
+                                            draw_small_button(mut v, pal, "Claude", "Start or reconnect to managed Claude Code session", .AgentClaude)
+                                        }
+                                    }
+                                    if m.cfg.headless_agent_sessions {
+                                        v.row("attach", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                                            draw_small_button(mut v, pal, "Attach Codex", "Attach to an existing Codex session", .AgentAttachCodex)
+                                            draw_small_button(mut v, pal, "Attach Claude", "Attach to an existing Claude Code session", .AgentAttachClaude)
+                                            v.text("mode", "Headless on", ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                        }
+                                    }
+                                    v.row("run", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                                        draw_small_button(mut v, pal, "+ Command", "Request approved command", .AgentNewCommand)
+                                        v.text("scope", "Separate from your normal shell", ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                    }
+                                }
+                            }
+                        }
+                        if !panel.workspace.is_empty() {
+                            v.col("ssh", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(card_style(pal)) }) { mut v =>
+                                ch_section_label(mut v, pal, "APPROVED SSH HOSTS · ${panel.workspace}")
+                                let count: u64 = 0u64
+                                for i in 0..panel.snapshot.ssh_hosts.len() {
+                                    let host = panel.snapshot.ssh_hosts[i]
+                                    if host.workspace == panel.workspace {
+                                        count += 1u64
+                                        v.col_ix(i, ui.Box.col(2.0)) { mut v =>
+                                            v.text_box("target", "${host.alias} · ${host.user}@${host.address}:${host.port}", .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 12.0, bt_FACE_UI_MEDIUM))
+                                            v.text_box("fingerprint", host.fingerprint, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 10.0, ui.FACE_MONO))
+                                        }
+                                    }
+                                }
+                                if count == 0u64 { v.text("empty", "No registered SSH hosts in this workspace.", ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR)) }
+                                v.row("ssh_actions", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                                    draw_small_button(mut v, pal, "+ SSH Host", "Request SSH host registration", .AgentNewSSHHost)
+                                    draw_small_button(mut v, pal, "SSH Command", "Request remote SSH command", .AgentNewSSHCommand)
+                                    draw_small_button(mut v, pal, "Remove Host", "Request SSH host removal", .AgentNewSSHRemove)
+                                }
+                            }
+                        }
+                        ap_draw_draft(mut v, m, pal)
+                        v.col("jobs", ui.Box { gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(card_style(pal)) }) { mut v =>
+                            ch_section_label(mut v, pal, "RECENT AI JOBS")
+                            if panel.snapshot.jobs.is_empty() {
+                                v.text("empty", "No jobs yet. Request a command or use Codex / Claude.", ch_text_style(mut v, ch_quiet(pal), 12.0, bt_FACE_UI_REGULAR))
+                            }
+                            v.scroll("job_list", ui.Box { max_h: 155.0 }) { mut v =>
+                                for i in 0..panel.snapshot.jobs.len() {
+                                    let job = panel.snapshot.jobs[i]
+                                    let selection: RowSelection = if job.id == panel.selected { .Selected } else { .Idle }
+                                    draw_pick_row(mut v, pal, i, "${job.workspace} · ${ap_status_label(job)} · ${ch_truncate_utf8(job.command, if wide { 85u64 } else { 35u64 })}", selection, .AgentSelectJob(i), .None, 31.0)
+                                }
+                            }
+                        }
+                        for job in panel.snapshot.jobs {
+                            if job.id == panel.selected {
+                                v.col("detail", ui.Box { gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(card_style(pal)) }) { mut v =>
+                                    v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                                        v.text_box("status", ap_status_label(job), .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 15.0, bt_FACE_UI_BOLD))
+                                        if job.active && !job.cancel_requested {
+                                            draw_small_button(mut v, pal, "Cancel job", "Cancel selected AI command", .AgentCancel)
+                                        }
+                                    }
+                                    v.text_box("command", job.command, .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+                                    v.text("meta", "Workspace ${job.workspace} · Exit ${job.exit} · ${job.elapsed} ms · ${job.output_bytes} bytes", ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                    if job.remote_completion_unknown {
+                                        v.text_box("remote_unknown", "Remote completion is unknown. Verify before retrying; closing SSH may not stop remote work.", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_MEDIUM))
+                                    }
+                                    if job.truncated {
+                                        v.text("cap", "Output capped in local logs; byte counter reflects all received output.", ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                    }
+                                    if job.state == "queued_approval" {
+                                        v.text_box("queue", "Waiting for you to finish reviewing another request. This action has not started.", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                    }
+                                    if job.state == "awaiting_approval" {
+                                        v.text_box("approval", "Ready for your review. Choose whether to allow this action in the permission dialog. Nothing runs if you choose Don’t allow or close it.", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                    }
+                                }
+                            }
+                        }
+                        if !panel.selected.is_empty() {
+                            ap_draw_output(mut v, pal, "stdout", panel.snapshot.stdout)
+                            ap_draw_output(mut v, pal, "stderr", panel.snapshot.stderr)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

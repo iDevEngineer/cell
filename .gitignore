@@ -1,0 +1,9 @@
+.toolchain/
+dist/
+.agent-state/
+workspaces/
+sandbox/
+__pycache__/
+*.pyc
+.DS_Store
+.agent-session/

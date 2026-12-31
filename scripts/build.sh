@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# Pinned official upstream release. Keep compiler and source local to this checkout.
+mkdir -p .toolchain dist
+fetch() {
+  local url="$1" path="$2" sha="$3"
+  if [ ! -f "$path" ]; then curl -fL --retry 2 "$url" -o "$path.download"; mv "$path.download" "$path"; fi
+  printf '%s  %s\n' "$sha" "$path" | shasum -a 256 -c
+}
+[ "$(uname -m)" = arm64 ] && [ "$(uname -s)" = Darwin ] || { echo "Cell 0.1 currently targets Apple Silicon macOS"; exit 1; }
+fetch https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz .toolchain/blood.tar.gz 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+fetch https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v0.0.28 .toolchain/source.tar.gz e17887a617fc51a5b75e21d86ca3c5bb9fe53cf51bafbd142d64c20af16fdb31
+[ -x .toolchain/blood ] || tar -xzf .toolchain/blood.tar.gz -C .toolchain
+[ -d .toolchain/blood-0.0.28 ] || tar -xzf .toolchain/source.tar.gz -C .toolchain
+cp src/terminal/*.blood .toolchain/blood-0.0.28/apps/bterm/
+usr_python=/usr/bin/python3
+"$usr_python" patches/brand-demo.py
+# Restore pristine terminal sources then apply the tracked cursor-width patch.
+tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/terminal/{render,session,workspaces}.blood
+"$usr_python" patches/cursor-width.py
+export BLOOD_TOOLCHAIN=local BLOOD_OFFLINE=1 BLOOD_JOBS="${BLOOD_JOBS:-4}"
+(cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store build --release bterm.main -o ../../dist/cell-native)
+(cd src/agent-policy; ../../.toolchain/blood --db ../../dist/policy-store build --release -o ../../dist/cell-policy)
+mkdir -p dist/Cell.app/Contents/{MacOS,Resources}
+cp dist/cell-native dist/Cell.app/Contents/MacOS/Cell
+cp assets/Info.plist dist/Cell.app/Contents/Info.plist
+cp LICENSE THIRD-PARTY-NOTICES.md dist/Cell.app/Contents/Resources/
+mkdir -p dist/Cell.app/Contents/Resources/fonts
+cp assets/fonts/*.ttf assets/fonts/OFL.txt dist/Cell.app/Contents/Resources/fonts/
+mkdir -p dist/Cell.app/Contents/Resources/fonts/mono
+cp assets/fonts/mono/*.ttf dist/Cell.app/Contents/Resources/fonts/mono/
+swift -module-cache-path dist/swift-cache assets/icon.swift dist/icon.png
+mkdir -p dist/Cell.iconset
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" dist/icon.png --out "dist/Cell.iconset/icon_${size}x${size}.png" >/dev/null
+  double=$((size*2))
+  sips -z "$double" "$double" dist/icon.png --out "dist/Cell.iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+"$usr_python" scripts/icon.py
+codesign --force --sign - --identifier com.syncedco.cell dist/Cell.app
+codesign --verify --deep --strict dist/Cell.app
+echo "Built dist/Cell.app. Quit the installed copy before manually replacing it."

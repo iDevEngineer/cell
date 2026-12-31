@@ -1,0 +1,201 @@
+# Cell
+
+**A native terminal for humans and AI agents.**
+
+*Built with Blood. Designed for developers. You stay in control.*
+
+**v0.1.0 · Local alpha · Apple Silicon · Blood v0.0.28**
+
+Cell is a native macOS terminal from Synced, built on the [Blood programming language](https://github.com/anomalyco/blood) and its MIT-licensed [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm). It combines everyday terminal productivity with a dedicated execution environment for AI-assisted development and infrastructure work.
+
+Instead of making developers watch every command in a terminal window, Cell lets AI agents work in the background, request permission for specific actions, and return structured results. Open the terminal when you need it, reconnect to a running agent, or review an action without interrupting your desktop.
+
+## Why Cell?
+
+| Feature | What it means for you |
+| --- | --- |
+| **Native Blood terminal** | A compiled Apple Silicon terminal with native UI, PTY handling, tabs and split panes. No Electron or embedded web terminal. |
+| **AI Command Centre** | A single view of agent sessions, workspaces, permission requests, running jobs, output and results. |
+| **Headless by default** | Run managed AI sessions in the background without terminal windows repeatedly appearing. |
+| **Persistent agent sessions** | Detach and reconnect to the same running Codex or Claude Code process. |
+| **Human-in-the-loop approvals** | Review the exact requested command, workspace and consequences. Allow that action once or decline it. |
+| **Scoped MCP integration** | Give AI clients a consistent interface for requesting commands, checking results, cancelling jobs and accessing approved remote hosts. |
+| **Managed SSH** | Let agents propose hosts and request individual remote commands using a pinned server identity and a selected local SSH key. |
+| **Local-first execution** | Keep Cell's workspaces, execution history, host registrations and configuration on your Mac. Model providers retain their own data and authentication policies. |
+
+## Everyday terminal
+
+- Native windows, tabs, nested splits, scrollback, search and command palette.
+- Configurable themes, clipboard policy, fonts, cursor shape and width, padding and text spacing.
+- **Synced Sans** as the interface typeface, with a bundled fixed-width Synced Sans derivative available for the terminal grid.
+- Window geometry, tabs, split layouts, focus and working directory recovery on normal launches. Layout recovery opens fresh shells; it does not replay previous commands.
+- Ordinary interactive shells and SSH, subject to your usual user permissions. Cell's managed execution policy does not change the behaviour of your personal shell.
+- Import support for Ghostty settings, without modifying the original Ghostty installation.
+
+## AI-first development
+
+The AI Command Centre is available from the sparkles button beside the new-tab control. Create or select a dedicated workspace, then start Codex or Claude Code.
+
+```mermaid
+flowchart LR
+    A["Codex / Claude Code"] --> B["Workspace-scoped MCP"]
+    B --> C["Cell permission request"]
+    C -->|"Run once"| D["Local execution or approved SSH"]
+    C -->|"Don't allow / timeout"| E["Nothing runs"]
+    D --> F["Status, exit code and output"]
+    F --> A
+```
+
+### Agent sessions
+
+**Start Codex** and **Start Claude** launch managed sessions in detached PTYs by default. **Attach Codex** or **Attach Claude** reconnects to the existing process without starting a duplicate. Independent workspaces can run concurrently. Close a terminal tab to detach, or use Ctrl+B then D (lowercase d) inside the session. Quit the AI client itself to stop it.
+
+Headless mode can be changed in **Settings → Terminal → AI agent sessions**. Sessions can survive a closed terminal window; they are not guaranteed to survive logout, reboot or server termination.
+
+Cell automatically supplies a shared [execution skill](skills/cell-execution/SKILL.md) to newly launched managed clients. The session-specific configuration keeps existing project instructions and each client's own permissions intact. It prefers the Cell broker rather than replacing the client's security model.
+
+### Permission requests
+
+> **An AI agent would like to run a command on this server. Is that OK?**
+>
+> - Workspace: example
+> - Server: lab
+> - Command and arguments: `["/usr/bin/uptime"]`
+>
+> **Don't allow** · **Run once**
+
+The real dialogue additionally shows the exact endpoint, account, pinned fingerprint, selected SSH identity, time limit and execution conditions. Local requests show the workspace, exact argv and local execution conditions.
+
+Approval is required for every new managed command. Declining, closing, cancelling before dispatch or letting the dialogue expire prevents execution. Multiple requests queue rather than opening numerous dialogues at once; separately approved jobs may run concurrently. Notifications are informational, not an approval mechanism.
+
+### Remote work with SSH
+
+Agents can propose a new server for a workspace, but a human must explicitly approve its registration after verifying its public host-key fingerprint. Registering a host does not connect to it or grant permission to run commands.
+
+Once registered, an agent can request a specific remote command, such as checking uptime or running an authorised maintenance task. The results appear through the same asynchronous job interface as local execution.
+
+- Host registrations are workspace-scoped; pinning protects against unexpected server identity changes.
+- The broker uses fixed OpenSSH options and a selected existing local private-key filename. Agents do not receive private-key contents through the broker.
+- Host registration, removal and each command require their own approvals.
+- Local agent jobs remain network-denied. Managed SSH is a separate, narrowly scoped path.
+- Remote commands run with the assigned remote account's permissions. Use least-privilege accounts. Cancellation or timeout closes the SSH connection, but remote work may continue.
+
+See [remote SSH workspaces](docs/remote-ssh.md) for the exact configuration, public host-key verification and CLI examples. The current managed SSH route supports literal IPv4 endpoints, batch-mode key authentication and POSIX remote shells; interactive passwords/passphrases, forwarding and SCP/SFTP are not supported. Normal human SSH is unaffected.
+
+## Get started
+
+### Requirements
+
+- Apple Silicon Mac, with macOS 15 or later declared in the app bundle. Compatibility is currently verified on the development Mac, not across every macOS release.
+- Build tools: Xcode command-line tools (including Swift), system Python 3 and the pinned Blood toolchain, fetched and checksum-verified by the build script.
+- For managed interactive agent sessions: Homebrew tmux at `/opt/homebrew/bin/tmux`, plus an installed and authenticated Codex CLI or Claude Code client.
+- Keep a local checkout at `~/Projects/personal/cell` for this alpha. The native application's AI integration currently expects that path and depends on the checkout's broker and compiled policy. This is not yet a standalone distributable app.
+
+### Build and launch
+
+From the checkout:
+
+```sh
+cd ~/Projects/personal/cell
+./scripts/build.sh
+open dist/Cell.app
+```
+
+The build produces an ad-hoc-signed ARM64 app and the local Blood policy executable. The build script retrieves the pinned archives if missing, verifies their checksums, and builds offline after that.
+
+For local installation, verify the bundle with `codesign --verify --deep --strict dist/Cell.app`. Quit the existing installed app when convenient, back it up, and copy the new bundle to Applications. Configuration remains in `~/.config/cell/`.
+
+### First managed command
+
+Use the GUI or the repository CLI. To install the short `cell` command in `~/.local/bin`, run `./scripts/install-cli.py` and ensure that directory is on your PATH. The installer refuses to overwrite an existing unrelated `cell` command. The repository CLI also works directly:
+
+```sh
+./bin/cell workspace-create example
+./bin/cell start example -- /bin/echo "Hello from Cell"
+# Review the native permission request. Copy the returned job ID:
+./bin/cell status JOB_ID
+./bin/cell history example
+```
+
+For a headless AI session:
+
+```sh
+./bin/cell session start codex example
+./bin/cell session list
+./bin/cell session attach codex example
+# Replace codex with claude for Claude Code.
+```
+
+## MCP tools
+
+The preferred integration is a **workspace-scoped local stdio MCP server**, launched automatically for managed Codex and Claude Code sessions. No public network listener or global MCP configuration is required.
+
+| Tool | Purpose |
+| --- | --- |
+| `workspace_info` | Discover the current workspace and its execution policy. |
+| `run_start` | Request an exact local command. |
+| `run_status` | Poll the existing job for approval, progress, exit status and bounded output. |
+| `run_cancel` | Cancel an owned job. |
+| `run_history` | Review the current workspace's recent requests and results. |
+| `ssh_hosts` | List the workspace's saved remote hosts. |
+| `ssh_known_host_keys` | Look up matching previously recorded public host keys locally. |
+| `ssh_host_add` / `ssh_host_remove` | Request explicit approval to add or remove a host. |
+| `ssh_run_start` | Request an exact command on a registered remote host. |
+
+Results include lifecycle state, exit code, elapsed time and stdout/stderr, with a retained output limit of 1 MiB per stream. Poll rather than submit the same request again. A scoped client cannot access another workspace's jobs or arbitrarily select another workspace through this interface.
+
+[Agent integration and verification](docs/integrations.md) · [Coordination](docs/coordination.md) · [Managed sessions](docs/persistent-agent-sessions.md)
+
+## Under the hood
+
+Cell's core is written in **Blood v0.0.28**. The terminal engine, native interface, PTY handling, layout and request-validation policy are compiled from Blood. A small Python macOS host adapter handles process management, permission dialogues, sandbox profiles, SSH, structured logs and the MCP transport. tmux provides detached live agent PTYs; OpenSSH handles approved remote connections. The adapter remains separate while Blood matures.
+
+| Directory | Responsibility |
+| --- | --- |
+| `src/terminal/` | Native Blood terminal, branded interface and AI Command Centre |
+| `src/agent-policy/` | Blood command request validation |
+| `bin/` | Local CLI, permission broker and SSH adapter |
+| `scripts/` | Build, verification, agent launch and session management |
+| `skills/` | Shared AI execution guidance |
+| `tests/` | Broker, sandbox, integration, session and SSH regression tests |
+| `docs/` | Architecture, benchmarks, verification and usage |
+
+### Security model
+
+Managed local commands use macOS Seatbelt with a deny-by-default profile, a clean environment and named project folders. Workspace writes are allowed, outside file content is restricted, system resources and limited tool locations are readable, and local job networking is denied. Command arguments, output and job history remain local to Cell unless a client reads or shares them. Treat command output as untrusted data and avoid placing secrets in arguments or logs.
+
+**Important:** Cell is a defence-in-depth prototype, not a hardened arbitrary-code sandbox, a VM, or an operating-system restriction on every AI tool. Interactive agent clients retain their independently configured tools and permissions. Remote execution is not sandboxed on the server. Approval scopes an individual request; it cannot guarantee what every authorised script or remote process will do.
+
+## Performance and verification
+
+Cell aims to combine native responsiveness with reliable AI workflows, rather than trade safety or terminal correctness for benchmark numbers.
+
+Measure performance on your own Mac using the repeatable benchmark harness. It uses disposable terminal instances and comparable PTY workloads; it does not measure physical input-to-screen latency. Ghostty comparisons require Ghostty to be installed.
+
+```sh
+/usr/bin/python3 scripts/benchmark-terminal.py --rounds 3 --cell-app "$PWD/dist/Cell.app"
+```
+
+See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure. No comparative speed claim is made for this release.
+
+**Current local alpha: v0.1.0, build 12.** On 31 December 2026, 225 regression tests passed (180 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
+
+To reproduce the standard suite, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
+
+```sh
+./scripts/test.sh
+./scripts/integrate-agent codex example --check
+./scripts/integrate-agent claude example --check
+```
+
+## Current status
+
+Cell is a working **local alpha**, exploring what an AI-native terminal can be. It is not yet notarised, production-hardened, cross-platform or a complete Ghostty replacement. The key next steps are standalone packaging, broader terminal compatibility and profiling the remaining sustained-output bottlenecks. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
+
+Further documentation: [Session recovery](docs/restore.md) · [Cursor settings](docs/cursor-width.md) · [Remote SSH safety](docs/remote-ssh.md).
+
+## Credits
+
+Built by Synced on Anomaly's [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm). Upstream MIT [licence](LICENSE), [third-party notices](THIRD-PARTY-NOTICES.md), and the Synced Sans [OFL licence](assets/fonts/OFL.txt) are retained.
+
+**Cell — your terminal, with AI working alongside you.**

@@ -1,0 +1,413 @@
+/// Saved terminal layout. This intentionally records only window geometry, tabs/split trees,
+/// focused panes and working directories. No shell commands, env vars, terminal text,
+/// program titles, scrollback, credentials, or jobs ever enter the snapshot.
+namespace bterm
+
+priv const SR_VERSION: u64 = 1u64
+priv const SR_MAX_BYTES: u64 = 262144u64
+priv const SR_MAX_WINDOWS: u64 = 12u64
+priv const SR_MAX_TABS: u64 = 32u64
+priv const SR_MAX_NODES: u64 = 127u64
+priv const SR_MAX_PANES: u64 = 96u64
+priv const SR_MAX_CWD_BYTES: u64 = 2048u64
+priv const SR_MAX_WIDTH: u64 = 8192u64
+priv const SR_MAX_HEIGHT: u64 = 4320u64
+priv const SR_SAVE_NS: u64 = 2_000_000_000u64
+
+@derive(std.Json)
+priv struct SrNode {
+    // 0 = leaf; 1 = horizontal split; 2 = vertical split. Leaves alone hold cwd/pane.
+    kind: u64,
+    first: u64,
+    second: u64,
+    ratio: f32,
+    pane: u64,
+    cwd: str,
+}
+
+@derive(std.Json)
+priv struct SrTab {
+    root: u64,
+    focus: u64,
+    nodes: Vec<SrNode>,
+}
+
+@derive(Copy, std.Json)
+priv struct SrOrigin {
+    x: f32,
+    y: f32,
+}
+
+@derive(Copy, std.Json)
+priv struct SrGeometry {
+    width: u64,
+    height: u64,
+    origin: Option<SrOrigin> = .None,
+}
+
+@derive(std.Json)
+priv struct SrWindow {
+    width: u64,
+    height: u64,
+    active: u64,
+    tabs: Vec<SrTab>,
+    origin: Option<SrOrigin> = .None,
+}
+
+@derive(std.Json)
+priv struct SrSnapshot {
+    version: u64,
+    windows: Vec<SrWindow>,
+    last_geometry: Option<SrGeometry> = .None,
+}
+
+priv struct SrPlan {
+    ws: LyWorkspace,
+    // Indexed by newly allocated PaneId.raw minus one.
+    dirs: Vec<str>,
+}
+
+priv fn sr_leaf(pane: u64, cwd: str) -> SrNode {
+    SrNode { kind: 0u64, first: 0u64, second: 0u64, ratio: 0.0, pane, cwd: cwd.clone() }
+}
+
+priv fn sr_split(kind: u64, first: u64, second: u64, ratio: f32) -> SrNode {
+    SrNode { kind, first, second, ratio, pane: 0u64, cwd: "" }
+}
+
+priv fn sr_safe_cwd(cwd: str) -> bool {
+    if cwd.is_empty() { return true }
+    if cwd.len() > SR_MAX_CWD_BYTES || !std.path.is_abs_in(std.path.host_flavor(), cwd) {
+        return false
+    }
+    for i in 0u64..cwd.len() {
+        let ch: u8 = cwd.byte(i)
+        if ch < 32u8 || ch == 127u8 { return false }
+    }
+    true
+}
+
+priv fn sr_capture_cwd(panes: [BtPaneEntry], id: PaneId) -> str {
+    for i in 0u64..panes.len() {
+        if panes[i].id == id && !panes[i].is_remote && sr_safe_cwd(panes[i].cwd) {
+            return panes[i].cwd.clone()
+        }
+    }
+    ""
+}
+
+priv fn sr_valid_origin(origin: SrOrigin) -> bool {
+    std.f32.is_finite(origin.x) && std.f32.is_finite(origin.y) &&
+        origin.x >= -100000.0 && origin.x <= 100000.0 &&
+        origin.y >= -100000.0 && origin.y <= 100000.0
+}
+
+priv fn sr_valid_geometry(g: SrGeometry) -> bool {
+    g.width >= 240u64 && g.width <= SR_MAX_WIDTH &&
+    g.height >= 160u64 && g.height <= SR_MAX_HEIGHT &&
+    match g.origin { .Some(o) => sr_valid_origin(o), .None => true }
+}
+
+priv fn sr_capture_geometry(w: BtWin) -> SrGeometry needs { ui.WindowHost } {
+    let width: u64 = ch_clamp_f32(w.model.win_w, 240.0, SR_MAX_WIDTH.to_f32()).to_u64()
+    let height: u64 = ch_clamp_f32(w.model.win_h, 160.0, SR_MAX_HEIGHT.to_f32()).to_u64()
+    let origin: Option<SrOrigin> = if w.sh.panel_origin() is .Some((x,y)) {
+        let o = SrOrigin { x, y }
+        if sr_valid_origin(o) { .Some(o) } else { .None }
+    } else { .None }
+    SrGeometry { width, height, origin }
+}
+
+/// Fit the entire window in the actual display's usable work area. Coordinates
+/// are native desktop points (macOS uses a bottom-left origin).
+priv fn sr_fit_geometry(g: SrGeometry, vis: ui.Rect, scale: f32) -> SrGeometry {
+    if !std.f32.is_finite(scale) || scale <= 0.0 ||
+        !std.f32.is_finite(vis.x) || !std.f32.is_finite(vis.y) ||
+        !std.f32.is_finite(vis.w) || !std.f32.is_finite(vis.h) ||
+        vis.w < 240.0 * scale || vis.h < 160.0 * scale { return g }
+    let width = std.f32.min(g.width.to_f32(), vis.w / scale).to_u64()
+    let height = std.f32.min(g.height.to_f32(), vis.h / scale).to_u64()
+    let w = width.to_f32() * scale
+    let h = height.to_f32() * scale
+    let desired = match g.origin {
+        .Some(o) => o,
+        .None => SrOrigin { x: vis.x + (vis.w - w) * 0.5, y: vis.y + (vis.h - h) * 0.5 },
+    }
+    let o = SrOrigin {
+        x: ch_clamp_f32(desired.x, vis.x, vis.x + vis.w - w),
+        y: ch_clamp_f32(desired.y, vis.y, vis.y + vis.h - h),
+    }
+    SrGeometry { width, height, origin: .Some(o) }
+}
+
+priv fn sr_apply_geometry(mut w: BtWin, g: SrGeometry) needs { ui.WindowHost } {
+    if !sr_valid_geometry(g) { return }
+    // First attempt the original absolute position. The native host refuses
+    // wholly off-screen windows. Query the display AFTER the move so secondary
+    // monitors and changed screen arrangements are handled without storing IDs.
+    let moved = false
+    if g.origin is .Some(o) { moved = w.sh.set_panel_origin(o.x, o.y) }
+    let next = g
+    if w.sh.window_display() is .Some(dm) {
+        if !moved {
+            // No saved origin or display disappeared: use the current reachable
+            // screen. Old snapshots keep the native/default origin if possible.
+            next.origin = if g.origin is .None && w.sh.panel_origin() is .Some((x,y)) {
+                .Some(SrOrigin { x, y })
+            } else { .None }
+        }
+        next = sr_fit_geometry(next, dm.visible_rect(), w.sh.ui_scale())
+    } else {
+        if next.width > 4096u64 { next.width = 4096u64 }
+        if next.height > 2560u64 { next.height = 2560u64 }
+    }
+    w.sh.set_logical_size(next.width.to_u32(), next.height.to_u32())
+    if next.origin is .Some(o) { let _ = w.sh.set_panel_origin(o.x, o.y) }
+    w.model.win_w = next.width.to_f32()
+    w.model.win_h = next.height.to_f32()
+    w.scene.input_with(mut w.model,
+        ui.Input.Resize { width: w.model.win_w, height: w.model.win_h },
+        bt_draw_window, bt_on_msg)
+}
+
+priv fn sr_capture_window(w: BtWin) -> Option<SrWindow> needs { ui.WindowHost } {
+    let m = w.model
+    if m.is_quick || m.ws.tabs.len() == 0u64 || m.ws.tabs.len() > SR_MAX_TABS {
+        return .None
+    }
+    let tabs: Vec<SrTab> = []
+    for ti in 0u64..m.ws.tabs.len() {
+        let tab = m.ws.tabs[ti]
+        if tab.nodes.len() == 0u64 || tab.nodes.len() > SR_MAX_NODES { return .None }
+        let nodes: Vec<SrNode> = []
+        for ni in 0u64..tab.nodes.len() {
+            match tab.nodes[ni] {
+                .Leaf { pane } => nodes.push(sr_leaf(ly_pane_raw(pane), sr_capture_cwd(m.panes.view_of(), pane))),
+                .Split { dir, ratio, first, second, .. } => {
+                    let kind: u64 = if dir is .Horizontal { 1u64 } else { 2u64 }
+                    nodes.push(sr_split(kind, first, second, ratio))
+                }
+            }
+        }
+        tabs.push(SrTab { root: tab.root, focus: ly_pane_raw(tab.focused), nodes })
+    }
+    let g = sr_capture_geometry(w)
+    .Some(SrWindow { width: g.width, height: g.height, active: m.ws.active, tabs, origin: g.origin })
+}
+
+priv fn sr_capture(wins: [BtWin], last_geometry: Option<SrGeometry>) -> Option<SrSnapshot> needs { ui.WindowHost } {
+    let windows: Vec<SrWindow> = []
+    for i in 0u64..wins.len() {
+        if !wins[i].model.is_quick {
+            if windows.len() >= SR_MAX_WINDOWS { return .None }
+            let .Some(w) = sr_capture_window(wins[i]) else { return .None }
+            windows.push(move w)
+        }
+    }
+    let snapshot = SrSnapshot { version: SR_VERSION, windows, last_geometry }
+    if sr_validate(snapshot) { .Some(move snapshot) } else { .None }
+}
+
+/// Validate all graph edges, counts, uniqueness, reachability, and focus before creating
+/// *any* windows. A cycle or shared node is rejected rather than partially reconstructed.
+priv fn sr_validate_tab(tab: SrTab) -> Option<u64> {
+    let n: u64 = tab.nodes.len()
+    if n == 0u64 || n > SR_MAX_NODES || tab.root >= n { return .None }
+    let seen: Vec<bool> = Vec.filled<bool>(n, false)
+    let stack: Vec<u64> = []
+    let pane_ids: Vec<u64> = []
+    stack.push(tab.root)
+    let found_focus: bool = false
+    let visited: u64 = 0u64
+    while stack.try_pop() is .Some(index) {
+        if index >= n || seen[index] { return .None }
+        seen[index] = true
+        visited += 1u64
+        let node = tab.nodes[index]
+        if node.kind == 0u64 {
+            if node.pane == 0u64 || !sr_safe_cwd(node.cwd) { return .None }
+            for old in pane_ids.view_of() {
+                if old == node.pane { return .None }
+            }
+            pane_ids.push(node.pane)
+            if node.pane == tab.focus { found_focus = true }
+        } else if node.kind == 1u64 || node.kind == 2u64 {
+            if !node.cwd.is_empty() || node.pane != 0u64 || !std.f32.is_finite(node.ratio) ||
+                node.ratio < LY_MIN_RATIO || node.ratio > LY_MAX_RATIO {
+                return .None
+            }
+            stack.push(node.second)
+            stack.push(node.first)
+        } else {
+            return .None
+        }
+    }
+    if visited != n || !found_focus || pane_ids.len() == 0u64 || pane_ids.len() > LY_MAX_PANES_PER_TAB { return .None }
+    .Some(pane_ids.len())
+}
+
+priv fn sr_validate(snapshot: SrSnapshot) -> bool {
+    if snapshot.version != SR_VERSION || snapshot.windows.len() > SR_MAX_WINDOWS { return false }
+    if snapshot.last_geometry is .Some(g) && !sr_valid_geometry(g) { return false }
+    let total_panes: u64 = 0u64
+    for wi in 0u64..snapshot.windows.len() {
+        let w = snapshot.windows[wi]
+        if !sr_valid_geometry(SrGeometry { width: w.width, height: w.height, origin: w.origin }) ||
+            w.tabs.len() == 0u64 || w.tabs.len() > SR_MAX_TABS || w.active >= w.tabs.len() {
+            return false
+        }
+        for ti in 0u64..w.tabs.len() {
+            let .Some(count) = sr_validate_tab(w.tabs[ti]) else { return false }
+            total_panes += count
+            if total_panes > SR_MAX_PANES { return false }
+        }
+    }
+    true
+}
+
+priv fn sr_encode(snapshot: SrSnapshot) -> Option<str> {
+    if !sr_validate(snapshot) { return .None }
+    let text: str = std.json.encode<SrSnapshot>(snapshot)
+    if text.len() > SR_MAX_BYTES { return .None }
+    .Some(move text)
+}
+
+priv fn sr_decode(text: str) -> Option<SrSnapshot> {
+    if text.is_empty() || text.len() > SR_MAX_BYTES { return .None }
+    let parsed: Option<SrSnapshot> = try {
+        .Some(std.json.decode<SrSnapshot>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if move parsed is .Some(snapshot) {
+        if sr_validate(snapshot) { return .Some(move snapshot) }
+    }
+    .None
+}
+
+/// Rebuild all IDs rather than trusting persisted IDs or replaying any shell invocation.
+/// The first leaf encountered gets ID 1 to match an ordinary bt_open_window's initial pane.
+priv fn sr_plan_window(w: SrWindow) -> SrPlan {
+    let tabs: Vec<LyTab> = []
+    let dirs: Vec<str> = []
+    let next_split: u64 = 1u64
+    for ti in 0u64..w.tabs.len() {
+        let tab = w.tabs[ti]
+        let nodes: Vec<LyNode> = []
+        let focused: PaneId = PaneId { raw: 1u64 }
+        for ni in 0u64..tab.nodes.len() {
+            let node = tab.nodes[ni]
+            if node.kind == 0u64 {
+                let id = PaneId { raw: dirs.len() + 1u64 }
+                dirs.push(node.cwd.clone())
+                if node.pane == tab.focus { focused = id }
+                nodes.push(LyNode.Leaf { pane: id })
+            } else {
+                let dir: SplitDir = if node.kind == 1u64 { .Horizontal } else { .Vertical }
+                let split = SplitId { raw: next_split }
+                next_split += 1u64
+                nodes.push(LyNode.Split { id: split, dir, ratio: node.ratio, first: node.first, second: node.second })
+            }
+        }
+        let id = TabId { raw: ti + 1u64 }
+        let seq: u64 = if ti == w.active { w.tabs.len() + 1u64 } else { ti + 1u64 }
+        tabs.push(LyTab { id, root: tab.root, nodes, focused, zoomed: .None, title: .None, unread: false, mru_seq: seq })
+    }
+    let next_tab: u64 = tabs.len() + 1u64
+    let ws = LyWorkspace { tabs, active: w.active, next_pane: dirs.len() + 1u64, next_tab, next_split, next_seq: next_tab + 1u64 }
+    SrPlan { ws: move ws, dirs: move dirs }
+}
+
+priv fn sr_private_regular(path: str, allow_missing: bool) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        st.kind is .File && (st.mode == 0u16 || (st.mode & 63u16) == 0u16) && st.nlink <= 1u64
+    } catch {
+        std.sys.IoError { kind, .. } => allow_missing && (kind is .NotFound),
+    }
+}
+
+priv fn sr_load(path: str) -> Option<SrSnapshot> needs { std.sys.Fs } {
+    if path.is_empty() || !sr_private_regular(path, false) { return .None }
+    let text_opt: Option<str> = try {
+        let bytes = std.sys.Fs.read_regular_bounded(path, SR_MAX_BYTES)?
+        .Some(std.bytes.to_str(bytes.view_of())?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    if move text_opt is .Some(text) { sr_decode(text) } else { .None }
+}
+
+priv fn sr_save(path: str, text: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || text.len() > SR_MAX_BYTES || !sr_private_regular(path, true) { return false }
+    if !(cio_ensure_parent_dir(path) is .Ok(_)) { return false }
+    // SystemFs.write (the same durable atomic replacement used by config persistence)
+    // creates a new file mode 0600 and preserves the mode of an existing regular file.
+    try {
+        std.sys.write_text(path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn sr_snapshot_text(wins: [BtWin], last_geometry: Option<SrGeometry>) -> Option<str> needs { ui.WindowHost } {
+    if sr_capture(wins, last_geometry) is .Some(snap) { sr_encode(snap) } else { .None }
+}
+
+priv fn sr_save_if_changed(path: str, wins: [BtWin], last_geometry: Option<SrGeometry>, mut last_text: str) needs { std.sys.Fs, ui.WindowHost } {
+    if path.is_empty() { return }
+    if sr_snapshot_text(wins, last_geometry) is .Some(text) {
+        if text != last_text && sr_save(path, text) { last_text = move text }
+    }
+}
+
+/// Normal GUI launches only. Explicit command/cwd/config and headless/demo never replay
+/// or overwrite the default session. CELL_NO_RESTORE=1 disables save+restore for tests.
+priv fn sr_default_path(parsed: DmArgs, config_path: str) -> str needs { std.sys.Env } {
+    if config_path.is_empty() || !(parsed.mode is .Local { command } && command.is_empty()) ||
+        parsed.cwd is .Some(_) || parsed.config_path is .Some(_) || parsed.screenshot is .Some(_) {
+        return ""
+    }
+    if std.sys.Env.var("CELL_NO_RESTORE") == .Some("1") { return "" }
+    std.text.concat(config_path, ".session.json")
+}
+
+/// Called only with validated snapshots. Fresh shells in their former directories; never replay commands.
+/// A missing or inaccessible directory falls back to the normal shell cwd.
+priv fn sr_restore(
+    mut app: BtApp,
+    mux: view BtMux,
+    snapshot: SrSnapshot,
+    now_ns: u64,
+) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    if !sr_validate(snapshot) { return .None }
+    let first_win: Option<u64> = .None
+    for si in 0u64..snapshot.windows.len() {
+        let saved = snapshot.windows[si]
+        let plan: SrPlan = sr_plan_window(saved)
+        let SrPlan { ws, dirs } = move plan
+        if dirs.len() == 0u64 { continue }
+        let .Some(win_id) = bt_open_window(mut app, mux, false, app.default_cols, app.default_rows, dirs[0u64].clone(), "", true, now_ns) else { continue }
+        if first_win is .None { first_win = .Some(win_id) }
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            app.wins[wi].model.ws = move ws
+            sr_apply_geometry(mut app.wins[wi], SrGeometry { width: saved.width, height: saved.height, origin: saved.origin })
+        }
+        for pi in 1u64..dirs.len() {
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { break }
+            let pane_id = PaneId { raw: pi + 1u64 }
+            let rect = bt_pane_rect_for(app.wins[wi].model, pane_id)
+            let metrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+            let size = metrics.grid_for(rect.w, rect.h)
+            if bt_spawn_pane(mut app, win_id, pane_id, size, dirs[pi].clone(), "", true, mux, now_ns) is .Err(_) {
+                if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
+                    let _ = ly_close_pane(mut app.wins[wi2].model.ws, pane_id)
+                }
+            }
+        }
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, true)
+    }
+    first_win
+}

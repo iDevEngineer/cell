@@ -1,0 +1,351 @@
+#!/usr/bin/python3
+"""Start Codex or Claude Code with this workspace's Cell MCP server only for this session."""
+import argparse
+import json
+import os
+import pathlib
+import re
+import selectors
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BROKER = ROOT / "bin" / "cell"
+SERVER = ROOT / "scripts" / "integrate-agent-mcp.py"
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+
+def workspace(name):
+    if not NAME.fullmatch(name):
+        raise ValueError("Workspace must be 1–64 lower-case letters, numbers, hyphens or underscores")
+    base = ROOT / "workspaces"
+    p = base / name
+    if base.is_symlink() or p.is_symlink() or not p.is_dir() or p.resolve().parent != base.resolve():
+        raise ValueError("Unknown or unsafe workspace. Create it using cell workspace-create NAME.")
+    return p.resolve()
+
+def server_config(name):
+    return {"command": str(SERVER), "args": [name]}
+
+def codex_flags(name):
+    # JSON's quoted strings and arrays are valid TOML values, including escaping.
+    config = server_config(name)
+    return ["-c", "mcp_servers.cell.command=" + json.dumps(config["command"]),
+            "-c", "mcp_servers.cell.args=" + json.dumps(config["args"]),
+            "-c", "mcp_servers.cell.enabled=true"]
+
+def claude_json(name):
+    return json.dumps({"mcpServers": {"cell": server_config(name)}})
+
+def claude_flags(name):
+    # Strict config prevents loading unrelated MCP servers for this explicit Cell session.
+    # Existing saved configurations are not modified and will still apply normally elsewhere.
+    return ["--mcp-config", claude_json(name), "--strict-mcp-config"]
+
+POLICY_FILE = ROOT / "skills" / "cell-execution" / "SKILL.md"
+POLICY_MARKER = "CELL_EXECUTION_POLICY_V1"
+
+def policy_text():
+    # The tracked, local policy is reused by both launches, not sourced from the project.
+    text = POLICY_FILE.read_text(encoding="utf-8")
+    if text.startswith("---\n"):
+        _, _, body = text.partition("\n---\n")
+        text = body.strip()
+    if POLICY_MARKER not in text or len(text) > 16000:
+        raise ValueError("Cell execution policy is missing or malformed")
+    return text
+
+def combined_policy(existing=""):
+    if existing is None:
+        existing = ""
+    if not isinstance(existing, str):
+        raise ValueError("Could not preserve existing Codex developer instructions")
+    # Do not duplicate a policy if already present. Preserve the existing layer verbatim.
+    if POLICY_MARKER in existing:
+        return existing
+    return existing + ("\n\n" if existing else "") + policy_text()
+
+def policy_flags(client, existing=""):
+    if client == "codex":
+        return ["-c", "developer_instructions=" + json.dumps(combined_policy(existing), ensure_ascii=False)]
+    if client == "claude":
+        return ["--append-system-prompt", policy_text()]
+    raise ValueError("Unsupported client")
+
+def read_codex_developer_instructions(binary, cwd, env=None):
+    """Read the effective config via the installed local app-server. No AI turn.
+    Extract only the user-configured additional developer instructions; don't
+    print, persist or replace any other settings. Explicitly close our process.
+    """
+    with tempfile.TemporaryFile() as errors:
+        proc = subprocess.Popen([binary, "app-server", "--stdio"], cwd=cwd, env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        buf = b""
+        def send(message):
+            proc.stdin.write((json.dumps(message) + "\n").encode())
+            proc.stdin.flush()
+        def receive(ident):
+            nonlocal buf
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    if obj.get("id") == ident:
+                        if "error" in obj:
+                            raise ValueError("Codex config read rejected; refusing to overwrite instructions")
+                        return obj["result"]
+                if sel.select(max(0,min(.3,deadline-time.monotonic()))):
+                    block = os.read(proc.stdout.fileno(), 65536)
+                    if not block:
+                        break
+                    buf += block
+                    if len(buf) > 4*1024*1024:
+                        raise ValueError("Codex configuration response too large")
+            raise ValueError("Could not read existing Codex instructions safely")
+        try:
+            send({"method":"initialize","id":1,
+                  "params":{"clientInfo":{"name":"cell-policy","version":"1.0.0"}}})
+            receive(1)
+            send({"method":"initialized"})
+            send({"method":"config/read","id":2,"params":{"cwd":str(cwd),"excludeOrigins":True,"includeLayers":False}})
+            config = receive(2)["config"]
+            existing = config.get("developer_instructions")
+            if existing is not None and not isinstance(existing,str):
+                raise ValueError("Unexpected developer instruction format")
+            return existing or ""
+        finally:
+            sel.close()
+            proc.stdin.close()
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            proc.stdout.close()
+
+def codex_policy_probe(binary, name):
+    # Test the actual model-visible input WITHOUT a model call or real credentials.
+    with tempfile.TemporaryDirectory(prefix="cell-policy-check-") as directory:
+        root = pathlib.Path(directory)
+        home = root/"home"; home.mkdir()
+        config = root/"codex"; config.mkdir()
+        project = root/"project"; project.mkdir()
+        (config/"config.toml").write_text('developer_instructions = "CELL_EXISTING_DEVELOPER_RULE"\n')
+        (project/"AGENTS.md").write_text("# CELL_EXISTING_PROJECT_RULE\n")
+        env = probe_env(home); env["CODEX_HOME"] = str(config)
+        existing = read_codex_developer_instructions(binary, project, env)
+        resolved = subprocess.run([binary, *codex_flags(name), *policy_flags("codex",existing),
+                                   "debug","prompt-input"], cwd=project, env=env,
+                                  capture_output=True, text=True, check=True, timeout=15)
+        items = json.loads(resolved.stdout)
+        developer = [json.dumps(item) for item in items if item.get("role")=="developer"]
+        user = [json.dumps(item) for item in items if item.get("role")=="user"]
+        if not any(POLICY_MARKER in item for item in developer):
+            raise ValueError("Codex did not include the Cell policy in developer context")
+        if not any("CELL_EXISTING_DEVELOPER_RULE" in item for item in developer):
+            raise ValueError("Existing Codex rule was not preserved")
+        if not any("CELL_EXISTING_PROJECT_RULE" in item for item in user):
+            raise ValueError("Existing project instructions were not preserved")
+        return "Verified model-visible policy and existing developer/project context via debug prompt-input (no model call)"
+
+def claude_policy_probe(binary):
+    # Validate installed CLI recognises the supported append-only prompt option.
+    with tempfile.TemporaryDirectory(prefix="cell-claude-policy-check-") as directory:
+        home = pathlib.Path(directory)
+        env = probe_env(home); env["CLAUDE_CONFIG_DIR"] = str(home/".claude")
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        result = subprocess.run([binary,*policy_flags("claude"),"--help"], cwd=home,env=env,
+                                capture_output=True,text=True,check=True,timeout=10)
+        if "--append-system-prompt" not in result.stdout:
+            raise ValueError("Claude append-only prompt flag unavailable")
+        return "Verified append-only prompt flag accepted by installed CLI; actual MCP handshake checked separately"
+
+def probe(name):
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                    "clientInfo": {"name": "cell-integration-check", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "workspace_info", "arguments": {}}},
+    ]
+    check = subprocess.run([str(SERVER), name], input="\n".join(map(json.dumps, messages)) + "\n",
+                           capture_output=True, text=True, check=True, timeout=10)
+    result = {x["id"]: x["result"] for x in map(json.loads, check.stdout.splitlines())}
+    if result[1]["serverInfo"]["name"] != "cell-scoped" or result[3]["isError"]:
+        raise ValueError("MCP handshake failed")
+    data = json.loads(result[3]["content"][0]["text"])
+    if data["name"] != name or not data["human_approval_required"]:
+        raise ValueError("MCP scope failed")
+    return [t["name"] for t in result[2]["tools"]]
+
+def probe_env(home):
+    # Do not load either client's user account, credentials, or global MCP list.
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home),
+            "TMPDIR": str(home), "LANG": "en_US.UTF-8"}
+
+def codex_app_server_probe(binary, name, cwd):
+    # Use the installed client's real MCP inventory API: no AI turn or model call.
+    with tempfile.TemporaryDirectory(prefix="cell-codex-check-") as directory:
+        env = probe_env(directory)
+        env["CODEX_HOME"] = directory
+        config_result = subprocess.run(
+            [binary, *codex_flags(name), "mcp", "get", "cell", "--json"], cwd=cwd,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        config = json.loads(config_result.stdout)
+        transport = config["transport"]
+        if not config["enabled"] or transport["command"] != str(SERVER) or transport["args"] != [name]:
+            raise ValueError("Codex did not resolve the intended MCP transport")
+
+        with tempfile.TemporaryFile() as errors:
+            proc = subprocess.Popen([binary, *codex_flags(name), "app-server", "--stdio"],
+                                    cwd=cwd, env=env, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+            sel = selectors.DefaultSelector()
+            sel.register(proc.stdout, selectors.EVENT_READ)
+            buf = b""
+
+            def send(obj):
+                proc.stdin.write((json.dumps(obj) + "\n").encode())
+                proc.stdin.flush()
+
+            def recv(ident):
+                nonlocal buf
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        try:
+                            value = json.loads(line)
+                        except ValueError:
+                            continue
+                        if value.get("id") == ident:
+                            if "error" in value:
+                                raise ValueError("Codex app-server rejected MCP inventory request")
+                            return value["result"]
+                    events = sel.select(max(0, min(1, deadline - time.monotonic())))
+                    if events:
+                        chunk = os.read(proc.stdout.fileno(), 65536)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        if len(buf) > 2*1024*1024:
+                            raise ValueError("Codex MCP inventory response exceeded 2 MiB")
+                raise ValueError("Codex app-server MCP inventory timed out")
+
+            try:
+                send({"method": "initialize", "id": 1,
+                      "params": {"clientInfo": {"name": "cell-integration-check", "version": "1.0.0"}}})
+                recv(1)
+                send({"method": "initialized"})
+                send({"method": "mcpServerStatus/list", "id": 2,
+                      "params": {"serverName": "cell", "detail": "toolsAndAuthOnly"}})
+                result = recv(2)
+                cell = next((r for r in result["data"] if r.get("name") == "cell"), None)
+                if not cell or cell.get("toolsError") or cell.get("serverInfo", {}).get("name") != "cell-scoped":
+                    raise ValueError("Codex did not discover the scoped server tools")
+                return sorted(cell["tools"])
+            finally:
+                sel.close()
+                proc.stdin.close()
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                proc.stdout.close()
+
+def claude_health_probe(binary, name):
+    # Claude's management commands don't read interactive --mcp-config. Instead
+    # verify the installed client connects to the same server in a disposable
+    # private local config, with no saved user account or plugins.
+    with tempfile.TemporaryDirectory(prefix="cell-claude-check-") as directory:
+        home = pathlib.Path(directory) / "home"
+        home.mkdir()
+        project = pathlib.Path(directory) / "project"
+        project.mkdir()
+        env = probe_env(home)
+        env["CLAUDE_CONFIG_DIR"] = str(home / ".claude")
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        subprocess.run([binary, "mcp", "add", "--scope", "local", "cell", "--", str(SERVER), name],
+                       cwd=project, env=env, capture_output=True, text=True, check=True, timeout=15)
+        result = subprocess.run([binary, "mcp", "get", "cell"], cwd=project,
+                                env=env, capture_output=True, text=True, check=True, timeout=15)
+        if "Connected" not in result.stdout or str(SERVER) not in result.stdout or name not in result.stdout:
+            raise ValueError("Claude Code could not connect to the scoped Cell server")
+        return "Claude Code connected to the actual scoped server (disposable local config)"
+
+def check(client, binary, name, cwd):
+    tools = probe(name)
+    if client == "codex":
+        discovered = codex_app_server_probe(binary, name, cwd)
+        if discovered != sorted(tools):
+            raise ValueError("Codex MCP inventory differs from direct stdio inventory")
+        detail = "Codex app-server connected and discovered all scoped MCP tools"
+        policy = codex_policy_probe(binary, name)
+    else:
+        detail = claude_health_probe(binary, name)
+        policy = claude_policy_probe(binary)
+    return {"client": client, "workspace": name, "client_config": detail, "execution_policy": policy,
+            "stdio_tools": tools, "no_model_calls": True,
+            "global_settings_changed": False}
+
+def client_binary(client):
+    found = shutil.which(client)
+    if found:
+        return found
+    paths = [pathlib.Path.home()/".local"/"bin"/client,
+             pathlib.Path("/opt/homebrew/bin")/client,
+             pathlib.Path("/usr/local/bin")/client]
+    for path in paths:
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client", choices=["codex", "claude"])
+    parser.add_argument("workspace")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="Verify client configuration and MCP handshake; no model call")
+    group.add_argument("--show-config", action="store_true", help="Print explicit per-session launch arguments")
+    args = parser.parse_args()
+    try:
+        cwd = workspace(args.workspace)
+        binary = client_binary(args.client)
+        if not binary:
+            raise ValueError(f"{args.client} CLI is not installed or is not on PATH")
+        if args.check:
+            print(json.dumps(check(args.client, binary, args.workspace, cwd), indent=2))
+        else:
+            flags = codex_flags(args.workspace) if args.client == "codex" else claude_flags(args.workspace)
+            existing = read_codex_developer_instructions(binary,cwd) if args.client == "codex" else ""
+            flags += policy_flags(args.client,existing)
+            if args.show_config:
+                # Do not expose pre-existing user instructions on a diagnostic screen.
+                if args.client == "codex" and existing:
+                    flags = codex_flags(args.workspace) + policy_flags("codex","[existing developer instructions preserved]")
+                print(json.dumps({"cwd": str(cwd), "argv": [binary, *flags]}, indent=2))
+            else:
+                # Explicit human launch. Guidance is per-session only, no initial model turn.
+                os.chdir(cwd)
+                os.execv(binary, [binary, *flags])
+    except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as exc:
+        print(f"Cell integration: {type(exc).__name__}: {str(exc)[:400]}", file=sys.stderr)
+        return 1
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

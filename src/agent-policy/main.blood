@@ -1,0 +1,66 @@
+namespace cell_policy
+
+pub fn valid_workspace(name: str) -> bool {
+    if name.len() == 0u64 || name.len() > 64u64 { return false }
+    let i: u64 = 0u64
+    while i < name.len() {
+        let c = name.byte(i)
+        if !((c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || (i > 0u64 && (c == 45u8 || c == 95u8))) { return false }
+        i += 1u64
+    }
+    true
+}
+
+pub fn valid_argv(args: Vec<str>) -> bool {
+    if args.len() == 0u64 || args.len() > 64u64 || args[0u64].len() == 0u64 { return false }
+    let i: u64 = 0u64
+    let total: u64 = 0u64
+    while i < args.len() {
+        let word: str = args[i].clone()
+        total += word.len()
+        if total > 8192u64 { return false }
+        let j: u64 = 0u64
+        while j < word.len() {
+            let b = word.byte(j)
+            if b < 32u8 || b == 127u8 { return false }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    true
+}
+
+@derive(std.Json)
+priv struct Decision { allowed: bool, reason: str }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let result: Decision = if args.len() < 2u64 {
+        Decision { allowed: false, reason: "Expected workspace and argv" }
+    } else {
+        let name = args[0u64].clone()
+        let cmd: Vec<str> = []
+        let i: u64 = 1u64
+        while i < args.len() { cmd.push(args[i].clone()); i += 1u64 }
+        if valid_workspace(name) && valid_argv(cmd) {
+            Decision { allowed: true, reason: "Eligible for exact command approval; sandbox required" }
+        } else { Decision { allowed: false, reason: "Invalid workspace name or argument vector" } }
+    }
+    try { std.sys.Stdio.write_out(std.text.concat(std.json.encode(result), "\n"))?; () } catch { std.sys.IoError { .. } => () }
+    0u8
+}
+
+test "workspace rejects paths and traversal" {
+    assert valid_workspace("demo-1")
+    assert !valid_workspace("../other")
+    assert !valid_workspace("/tmp")
+    assert !valid_workspace("-unsafe")
+    assert !valid_workspace("")
+}
+
+test "argv is structured and bounded" {
+    assert valid_argv(["/bin/echo", "hello world"])
+    assert !valid_argv([])
+    assert !valid_argv([""])
+    assert !valid_argv(["echo", "a\nb"])
+}

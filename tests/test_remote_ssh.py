@@ -1,0 +1,116 @@
+"""Approval/registry and actual authenticated loopback SSH checks. No real host or user key."""
+import importlib.machinery, importlib.util, json, os, pathlib, socket, subprocess, tempfile, time, unittest, threading
+from unittest.mock import patch
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+loader=importlib.machinery.SourceFileLoader('cell_remote_test', str(ROOT/'bin/cell'))
+spec=importlib.util.spec_from_loader(loader.name,loader); cell=importlib.util.module_from_spec(spec);loader.exec_module(cell)
+ssh=cell.ssh_support
+
+class SSHTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='cell-ssh-',dir='/tmp');self.addCleanup(self.tmp.cleanup)
+        self.root=pathlib.Path(self.tmp.name);self.home=self.root/'home';self.home.mkdir(mode=0o700)
+        self.sshdir=self.home/'.ssh';self.sshdir.mkdir(mode=0o700)
+        self.client=self.sshdir/'fixture_key';self.host=self.root/'host'
+        for p in (self.client,self.host):subprocess.run(['/usr/bin/ssh-keygen','-q','-t','ed25519','-N','','-f',str(p)],check=True)
+        self.host_key=' '.join((self.root/'host.pub').read_text().split()[:2]);self.user=subprocess.check_output(['/usr/bin/id','-un'],text=True).strip()
+        self.patcher=patch.multiple(cell,STATE=self.root/'state',JOBS=self.root/'state/jobs',WORKSPACES=self.root/'workspaces',SSH_HOME=self.home)
+        self.patcher.start();self.addCleanup(self.patcher.stop)
+        self.notify=patch.object(cell,'notify_approval');self.notify.start();self.addCleanup(self.notify.stop)
+        for n in ('alpha','beta'):cell.workspace(n,True)
+
+    def submit(self,func,*args,**kwargs):
+        with patch.object(cell.subprocess,'Popen'):
+            return func(*args,**kwargs)['id']
+
+    def work(self,job,approved=True):
+        with patch.object(cell,'approved_message',return_value=approved) as approval:
+            cell.worker(job)
+        return cell.get_status(job),approval
+
+    def add(self,port=2222,approved=True):
+        job=self.submit(cell.ssh_host_add,'alpha','fixture','127.0.0.1',port,self.user,self.host_key,'fixture_key')
+        return self.work(job,approved)
+
+    def server(self):
+        # Bind only loopback; test key and known host are generated locally and removed after test.
+        with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
+        auth=self.root/'authorized_keys';auth.write_text((self.sshdir/'fixture_key.pub').read_text());auth.chmod(0o600)
+        remote=self.root/'remote.py';remote.write_text('''#!/usr/bin/python3\nimport os,shlex,sys\nargs=shlex.split(os.environ["SSH_ORIGINAL_COMMAND"])\nif args[0] not in ("/bin/echo","/usr/bin/false","/bin/sleep"):\n print("fixture rejects command",file=sys.stderr);sys.exit(9)\nos.execv(args[0],args)\n''');remote.chmod(0o700)
+        cfg=self.root/'sshd_config';cfg.write_text(f'''Port {port}\nListenAddress 127.0.0.1\nHostKey {self.host}\nPidFile {self.root}/sshd.pid\nAuthorizedKeysFile {auth}\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nPermitRootLogin no\nUsePAM no\nAllowUsers {self.user}\nDisableForwarding yes\nPermitUserEnvironment no\nPermitTTY no\nForceCommand /usr/bin/python3 {remote}\n''')
+        subprocess.run(['/usr/sbin/sshd','-t','-f',str(cfg)],check=True)
+        log=open(self.root/'sshd.log','wb');proc=subprocess.Popen(['/usr/sbin/sshd','-D','-e','-f',str(cfg)],stdout=log,stderr=log,start_new_session=True)
+        def stop():
+            if proc.poll() is None:proc.terminate();proc.wait(timeout=3)
+            log.close()
+        self.addCleanup(stop);time.sleep(.25)
+        self.assertIsNone(proc.poll(),(self.root/'sshd.log').read_text())
+        return port
+
+    def test_host_registration_denied_no_connection_and_workspace_isolation(self):
+        result,approval=self.add(approved=False)
+        self.assertEqual(result['state'],'denied');self.assertEqual(cell.ssh_hosts('alpha'),[])
+        self.assertIn('Verify the fingerprint independently',approval.call_args.args[0]);self.assertEqual(approval.call_args.args[2],'Add host')
+        self.assertIn('does not connect or allow future commands',approval.call_args.args[0])
+        self.assertIn('Server: fixture',approval.call_args.args[0])
+        self.assertIn('~/.ssh/fixture_key',approval.call_args.args[0])
+        result,approval=self.add()
+        self.assertEqual(result['state'],'completed');self.assertIn('no connection made',result['stdout'])
+        self.assertEqual(len(cell.ssh_hosts('alpha')),1);self.assertEqual(cell.ssh_hosts('beta'),[])
+        self.assertNotIn('host_key',cell.ssh_hosts('alpha')[0]);self.assertNotIn('identity_stamp',cell.ssh_hosts('alpha')[0])
+        with self.assertRaises(ValueError):cell.ssh_start('beta','fixture',['/bin/echo','no'])
+        with self.assertRaises(ValueError):self.add()
+        remove=self.submit(cell.ssh_host_remove,'alpha','fixture');self.assertEqual(self.work(remove,False)[0]['state'],'denied')
+        self.assertEqual(len(cell.ssh_hosts('alpha')),1)
+        remove=self.submit(cell.ssh_host_remove,'alpha','fixture');self.assertEqual(self.work(remove)[0]['state'],'completed')
+        self.assertEqual(cell.ssh_hosts('alpha'),[])
+
+    def test_known_hosts_lookup_is_local_exact_and_no_unrelated_entries(self):
+        path=self.sshdir/'known_hosts';different=' '.join((self.sshdir/'fixture_key.pub').read_text().split()[:2])
+        path.write_text('[127.0.0.1]:2222 '+self.host_key+'\n'+'unrelated.example '+different+'\n'+'@revoked [127.0.0.1]:2222 '+different+'\n')
+        found=cell.ssh_known_host_keys('alpha','127.0.0.1',2222)
+        self.assertEqual(len(found),1);self.assertEqual(found[0]['host_key'],self.host_key)
+        self.assertEqual(cell.ssh_known_host_keys('alpha','127.0.0.1',22),[])
+        self.assertNotIn(different,str(found))
+        with path.open('a') as f:f.write('@revoked [127.0.0.1]:2222 '+self.host_key+'\n')
+        self.assertEqual(cell.ssh_known_host_keys('alpha','127.0.0.1',2222),[])
+        with self.assertRaises(ValueError):cell.ssh_known_host_keys('alpha','127.0.0.1',2222,'-F')
+        self.assertEqual(cell.ssh_hosts('alpha'),[])
+
+    def test_invalid_inputs_and_stale_registration(self):
+        for changes in ({'address':'example.org'},{'address':'127.0.0.1 -oProxyCommand=evil'},{'port':0},{'user':'-oProxyCommand=x'}, {'identity':'../escape'},{'identity':'fixture_key.pub'},{'host_key':'ssh-ed25519 not-a-key'},{'alias':'../beta'}):
+            args=dict(alias='fixture',address='127.0.0.1',port=22,user=self.user,host_key=self.host_key,identity='fixture_key');args.update(changes)
+            with self.assertRaises(ValueError):cell.ssh_host_add('alpha',**args)
+        self.add()
+        for argv in ([],['-oProxyCommand=x'],['/bin/echo','a\nb']):
+            with self.assertRaises(ValueError):cell.ssh_start('alpha','fixture',argv)
+        job=self.submit(cell.ssh_start,'alpha','fixture',['/bin/echo','never'])
+        remove=self.submit(cell.ssh_host_remove,'alpha','fixture');self.work(remove)
+        with patch.object(cell,'capture_process') as run:
+            r,a=self.work(job);self.assertEqual(r['state'],'failed');run.assert_not_called();a.assert_not_called()
+
+    def test_real_ssh_pinned_key_approval_and_quoted_argv(self):
+        port=self.server();self.add(port)
+        argv=['/bin/echo','safe; touch SHOULD_NOT_EXIST','spaces here',"quote'and$variable"]
+        deny=self.submit(cell.ssh_start,'alpha','fixture',argv,5)
+        with patch.object(cell,'capture_process') as run:
+            r,a=self.work(deny,False);self.assertEqual(r['state'],'denied');run.assert_not_called()
+        job=self.submit(cell.ssh_start,'alpha','fixture',argv,5)
+        r,a=self.work(job);self.assertEqual(r['state'],'completed',r)
+        self.assertEqual(r['stdout'], ' '.join(argv[1:])+'\n');self.assertEqual(r['exit_code'],0)
+        self.assertIn(f'{self.user}@127.0.0.1:{port}',a.call_args.args[0]);self.assertIn('no remote filesystem sandbox',a.call_args.args[0]);self.assertEqual(a.call_args.args[2],'Run once')
+        self.assertIn(json.dumps(argv,ensure_ascii=True),a.call_args.args[0])
+        self.assertIn('Server: fixture',a.call_args.args[0])
+        self.assertIn('only this command',a.call_args.args[0])
+        self.assertIn('remote work may continue',a.call_args.args[0])
+        failure=self.submit(cell.ssh_start,'alpha','fixture',['/usr/bin/false'],5)
+        self.assertEqual(self.work(failure)[0]['exit_code'],1)
+        stop=self.submit(cell.ssh_start,'alpha','fixture',['/bin/sleep','5'],1)
+        timeout=self.work(stop)[0];self.assertEqual(timeout['state'],'timed_out');self.assertTrue(timeout['remote_completion_unknown'])
+        # Wrong pinned host key (use the client public key as an intentionally wrong host key).
+        remove=self.submit(cell.ssh_host_remove,'alpha','fixture');self.work(remove)
+        original=self.host_key;self.host_key=' '.join((self.sshdir/'fixture_key.pub').read_text().split()[:2]);self.add(port);self.host_key=original
+        wrong=self.submit(cell.ssh_start,'alpha','fixture',['/bin/echo','not executed'],5)
+        failed=self.work(wrong)[0];self.assertEqual(failed['state'],'failed');self.assertNotIn('not executed',failed['stdout']);self.assertIn('Host key verification failed',failed['stderr']);self.assertTrue(failed['remote_completion_unknown'])
+
+if __name__=='__main__':unittest.main()

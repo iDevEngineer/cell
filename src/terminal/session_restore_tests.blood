@@ -1,0 +1,132 @@
+namespace bterm
+
+priv fn srt_snapshot() -> SrSnapshot {
+    let tabs: Vec<SrTab> = []
+    let nodes: Vec<SrNode> = [
+        sr_split(1u64, 1u64, 2u64, 0.35),
+        sr_leaf(19u64, "/tmp/cell-one"),
+        sr_split(2u64, 3u64, 4u64, 0.45),
+        sr_leaf(11u64, "/tmp/cell-two"),
+        sr_leaf(20u64, "")
+    ]
+    tabs.push(SrTab { root: 0u64, focus: 20u64, nodes })
+    tabs.push(SrTab { root: 0u64, focus: 5u64, nodes: [sr_leaf(5u64, "/tmp/cell-three")] })
+    let windows: Vec<SrWindow> = [
+        SrWindow { width: 900u64, height: 650u64, active: 1u64, tabs },
+        SrWindow { width: 1000u64, height: 800u64, active: 0u64, tabs: [
+            SrTab { root: 0u64, focus: 98u64, nodes: [sr_leaf(98u64, "/tmp/cell-four")] }
+        ] }
+    ]
+    SrSnapshot { version: SR_VERSION, windows }
+}
+
+test "session snapshot round trip restores split tree ratios tabs focus CWD and window sizes; fresh IDs" {
+    let original = srt_snapshot()
+    let .Some(text) = sr_encode(original) else { assert false; return }
+    assert !text.contains("command")
+    assert !text.contains("history")
+    assert !text.contains("env")
+    let .Some(snap) = sr_decode(text) else { assert false; return }
+    assert snap.windows.len() == 2u64
+    assert snap.windows[0u64].width == 900u64
+    let plan = sr_plan_window(snap.windows[0u64])
+    assert plan.ws.tabs.len() == 2u64
+    assert plan.ws.active == 1u64
+    assert plan.ws.next_pane == 5u64
+    assert plan.dirs == ["/tmp/cell-one", "/tmp/cell-two", "", "/tmp/cell-three"]
+    assert plan.ws.tabs[0u64].focused == PaneId { raw: 3u64 }
+    if plan.ws.tabs[0u64].nodes[0u64] is .Split { dir: .Horizontal, ratio, .. } { assert ratio == 0.35 } else { assert false }
+    if plan.ws.tabs[0u64].nodes[2u64] is .Split { dir: .Vertical, ratio, .. } { assert ratio == 0.45 } else { assert false }
+    assert plan.ws.tabs[0u64].nodes[1u64] is .Leaf { pane: PaneId { raw: 1u64 } }
+}
+
+test "session rejects malformed unsupported cyclic aliased unreachable and oversized layouts" {
+    assert sr_decode("{ this is not valid JSON") is .None
+    let snap = srt_snapshot()
+    snap.version = 999u64
+    assert !sr_validate(snap)
+    snap.version = SR_VERSION
+    snap.windows[0u64].tabs[0u64].nodes[0u64].first = 0u64
+    assert !sr_validate(snap)
+    snap.windows[0u64].tabs[0u64].nodes[0u64].first = 2u64
+    assert !sr_validate(snap)
+    snap.windows[0u64].tabs[0u64].nodes[0u64].first = 1u64
+    snap.windows[0u64].tabs[0u64].nodes.push(sr_leaf(99u64, ""))
+    assert !sr_validate(snap)
+    let too_large: str = std.text.with_capacity(SR_MAX_BYTES + 1u64)
+    for _i in 0u64..(SR_MAX_BYTES + 1u64) { too_large.push(" ") }
+    assert sr_decode(too_large) is .None
+}
+
+test "session accepts CWD only as absolute paths without controls and rejects malformed ratios" {
+    assert sr_safe_cwd("")
+    assert sr_safe_cwd("/tmp/with space")
+    assert !sr_safe_cwd("relative")
+    assert !sr_safe_cwd("/tmp/\ncommand")
+    assert !sr_safe_cwd("/tmp/\x00command")
+    let snap = srt_snapshot()
+    snap.windows[0u64].tabs[0u64].nodes[1u64].cwd = "relative"
+    assert !sr_validate(snap)
+    snap.windows[0u64].tabs[0u64].nodes[1u64].cwd = ""
+    snap.windows[0u64].tabs[0u64].nodes[0u64].ratio = 1.9
+    assert !sr_validate(snap)
+}
+
+test "session durable write private file corrupt fallback and no overwrite of directory" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.FsSys, std.os.Libc } {
+        let dir: str = ciot_temp_dir("restore-roundtrip")?
+        defer { let _ = ciot_remove_tree(dir) }
+        let path = std.path.join(dir, "snapshot.json")
+        let .Some(text) = sr_encode(srt_snapshot()) else { assert false; return }
+        assert sr_save(path, text)
+        let st: std.sys.Stat = std.sys.Fs.stat(path)?
+        assert st.kind is .File
+        assert st.mode == 0u16 || (st.mode & 63u16) == 0u16
+        assert sr_load(path) is .Some(_)
+        assert sr_save(path, "{ invalid")
+        assert sr_load(path) is .None
+        assert sr_save(path, text)
+        assert std.sys.Fs.read_text(path)? == text
+        assert !sr_save(dir, text)
+    }
+}
+
+test "session placement roundtrip supports negative secondary monitor coordinates and old v1 snapshots" {
+    let snap = srt_snapshot()
+    snap.windows[0u64].origin = .Some(SrOrigin { x: -320.0, y: 150.0 })
+    snap.last_geometry = .Some(SrGeometry { width: 800u64, height: 500u64, origin: .Some(SrOrigin { x: 80.0, y: 90.0 }) })
+    let .Some(text) = sr_encode(snap) else { assert false; return }
+    let .Some(restored) = sr_decode(text) else { assert false; return }
+    if restored.windows[0u64].origin is .Some(o) { assert o.x == -320.0; assert o.y == 150.0 } else { assert false }
+    if restored.last_geometry is .Some(g) { assert g.width == 800u64 } else { assert false }
+    let .Some(old) = sr_decode("{\"version\":1,\"windows\":[{\"width\":640,\"height\":480,\"active\":0,\"tabs\":[{\"root\":0,\"focus\":1,\"nodes\":[{\"kind\":0,\"first\":0,\"second\":0,\"ratio\":0,\"pane\":1,\"cwd\":\"\"}]}]}]}") else { assert false; return }
+    assert old.windows[0u64].origin is .None
+    assert old.last_geometry is .None
+}
+
+test "session placement clamps detached or resized displays and keeps fitting windows unchanged" {
+    let normal = SrGeometry { width: 720u64, height: 400u64, origin: .Some(SrOrigin { x: 140.0, y: 80.0 }) }
+    let vis = ui.Rect.new(0.0, 50.0, 1000.0, 680.0)
+    let fit = sr_fit_geometry(normal, vis, 1.0)
+    assert fit.width == 720u64 && fit.height == 400u64
+    if fit.origin is .Some(o) { assert o.x == 140.0 && o.y == 80.0 } else { assert false }
+    let large = SrGeometry { width: 1600u64, height: 950u64, origin: .Some(SrOrigin { x: -2500.0, y: 2200.0 }) }
+    let small = sr_fit_geometry(large, vis, 1.0)
+    assert small.width == 1000u64 && small.height == 680u64
+    if small.origin is .Some(o) { assert o.x == 0.0 && o.y == 50.0 } else { assert false }
+    let ultrawide = SrGeometry { width: 5120u64, height: 1300u64, origin: .Some(SrOrigin { x: 0.0, y: 0.0 }) }
+    assert sr_valid_geometry(ultrawide)
+    let wide_fit = sr_fit_geometry(ultrawide, ui.Rect.new(0.0, 0.0, 5120.0, 1410.0), 1.0)
+    assert wide_fit.width == 5120u64 && wide_fit.height == 1300u64
+    let scaled = sr_fit_geometry(large, vis, 2.0)
+    assert scaled.width == 500u64 && scaled.height == 340u64
+    assert !sr_valid_geometry(SrGeometry { width: 720u64, height: 400u64, origin: .Some(SrOrigin { x: 100001.0, y: 90.0 }) })
+}
+
+test "session last closed geometry survives an empty layout without resurrecting closed tabs" {
+    let snap = SrSnapshot { version: SR_VERSION, windows: [], last_geometry: .Some(SrGeometry { width: 840u64, height: 540u64, origin: .Some(SrOrigin { x: 75.0, y: 95.0 }) }) }
+    let .Some(text) = sr_encode(snap) else { assert false; return }
+    let .Some(restored) = sr_decode(text) else { assert false; return }
+    assert restored.windows.len() == 0u64
+    if restored.last_geometry is .Some(g) { assert g.width == 840u64 && g.height == 540u64 } else { assert false }
+}

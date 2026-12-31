@@ -1,0 +1,7 @@
+Package {
+ name: "cell_policy"
+ version: "0.1.0"
+ src: "."
+ entry: "cell_policy.main"
+ caps: [.Stdio, .Env]
+}
