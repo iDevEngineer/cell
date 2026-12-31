@@ -31,6 +31,18 @@ access.
   sanitises terminal escape sequences. Non-zero exit codes are marked failed
   rather than completed. Cancelling a queued job stops it before approval,
   and cancelling a running job terminates its process group.
+- Each new job carries a worker lease transferred atomically from submission
+  to the worker. A status/history refresh detects a lost lease, records the
+  interrupted job as failed, and never replays it. A separate command
+  guardian monitors the worker's lifetime and stops the dedicated local
+  command group if the worker dies unexpectedly. If execution had started,
+  check what work occurred before requesting it again; interruptions do not
+  roll back effects. Existing pre-lease jobs are not guessed at or signalled
+  by PID. A process that deliberately creates a separate process group or
+  session is outside the guardian's guarantee.
+- Broker state, jobs and workspace roots must be user-owned directories
+  with mode 0700. Unsafe roots are rejected rather than silently changing
+  their permissions. Keep the data root in a trusted private location.
 - This is not an unattended scheduler or a blanket approval. Local AI CLI
   sessions can still use their own tools subject to their respective
   sandbox/approval settings.
@@ -46,3 +58,18 @@ cancellation, failed exit codes, queued expiry and the absence of duplicate
 notifications. It does **not** submit a model request or click a real native
 approval dialog. The standard agent tests still prove denied requests cannot
 execute and verify the sandbox's read/write/network boundaries.
+
+The focused release stability suite, `tests/test_release_stability.py`, adds a
+twelve-job concurrent isolation check, duplicate-dispatch checks, abandoned
+submission and real worker-crash tests (including cessation of a running
+sandboxed command's heartbeat). It also verifies rejection of unsafe
+storage-root modes and verifies the command guardian cannot import a
+workspace-controlled Python user-site hook. Native human consent remains
+mocked only in these fixtures. A pending consent window left by an interrupted worker
+cannot dispatch its request, and can remain visible until its own timeout.
+
+This release pass covers these specific broker and lifecycle behaviors, not
+an exhaustive hostile-code or enterprise security audit. The broker is not
+a security boundary against an independent program already running under
+the same macOS account. The Blood toolchain remains experimental; do not
+treat this local alpha as a production-grade hardened isolation platform.

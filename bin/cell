@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Cell's small macOS host adapter. The native terminal and request policy are Blood."""
-import argparse, datetime, fcntl, json, os, pathlib, re, selectors, signal, subprocess, sys, time, uuid, unicodedata
+import argparse, datetime, fcntl, json, os, pathlib, re, selectors, signal, stat, subprocess, sys, time, uuid, unicodedata
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # The script is also imported by scoped MCP and unit tests via SourceFileLoader.
@@ -33,6 +33,10 @@ def setup():
             raise ValueError("Symlinked state or workspace root is not permitted")
         p.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
         p.mkdir(mode=0o700, exist_ok=True)
+        st = p.lstat()
+        if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+            or stat.S_IMODE(st.st_mode) != 0o700):
+            raise ValueError("Cell state and workspace roots must be user-owned directories with mode 0700: " + str(p))
 
 def checked_name(name):
     if not isinstance(name, str) or not NAME.fullmatch(name):
@@ -63,6 +67,7 @@ def read_json(path):
         return json.load(src)
 
 def job_dir(job):
+    setup()
     if not isinstance(job, str) or not JOB_ID.fullmatch(job):
         raise ValueError("Invalid job ID")
     p = JOBS / job
@@ -197,25 +202,88 @@ def start(name, argv, timeout=120):
     cwd = validate(name, argv, timeout)
     return submit_job(name, cwd, argv, timeout)
 
+def acquire_job_lease(p, inherited_fd=None):
+    """A live submission/worker owns the lock across process launch.
+
+    Use the open-file-description lock, never a saved PID (PID reuse after
+    a crash is unsafe). The lease is transient liveness, whereas worker.lock
+    is a permanent single-dispatch receipt. Recovery never deletes either.
+    """
+    path = p / "worker-lease.lock"
+    fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600) if inherited_fd is None else inherited_fd
+    try:
+        opened, actual = os.fstat(fd), path.lstat()
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.getuid()
+            or stat.S_IMODE(opened.st_mode) != 0o600
+            or (opened.st_dev, opened.st_ino) != (actual.st_dev, actual.st_ino)):
+            raise ValueError("Unsafe worker lease")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.set_inheritable(fd, False)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def reconcile_job(p, request, result):
+    """Record interrupted jobs only once their worker lease is released.
+
+    No approval, job restart, remote retry, or signal to a persisted PID.
+    Legacy entries lack a reliable lease; do not guess whether an old worker
+    is still running. A running job may already have performed side effects.
+    """
+    if request.get("worker_lease") != 1 or result.get("state") in TERMINAL:
+        return result
+    try:
+        fd = acquire_job_lease(p)
+    except BlockingIOError:
+        return result
+    try:
+        current = read_json(p / "status.json")
+        if current.get("state") in TERMINAL:
+            return current
+        unknown = current.get("state") == "running"
+        recovered = {**current, "state": "failed", "updated": iso(),
+                     "interrupted": True,
+                     "error": "Cell worker exited before recording an outcome; request was not replayed."}
+        if unknown:
+            recovered["completion_unknown"] = True
+            recovered["error"] += " Work may already have been performed; inspect before requesting it again."
+            if request.get("kind") == "ssh_run":
+                recovered["remote_completion_unknown"] = True
+        write_json(p/"status.json", recovered)
+        (STATE/"active-jobs"/p.name).unlink(missing_ok=True)
+        return recovered
+    finally:
+        os.close(fd)
+
+
 def submit_job(name, cwd, argv, timeout, kind="local", remote=None):
     active = active_index()
     job = uuid.uuid4().hex
     p = JOBS / job
     p.mkdir(mode=0o700)
-    request={"id": job, "workspace": name, "cwd": str(cwd), "argv": argv, "timeout": timeout, "created": iso(), "kind":kind}
-    if remote is not None:request["remote"]=remote
-    write_json(p / "request.json", request)
-    write_json(p / "status.json", {"state": "queued_approval", "updated": iso()})
-    (active/job).touch(mode=0o600)
-    # Worker always verifies and obtains a live human approval; no bypass flag.
+    # Hold the lease before the request/status becomes observable and transfer
+    # the same open file description to the worker. No launch/recovery gap.
+    lease = acquire_job_lease(p)
     try:
-        subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve()), "_worker", job],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                         start_new_session=True, close_fds=True, cwd=str(ROOT))
-    except OSError as exc:
-        write_json(p/"status.json", {"state":"failed","updated":iso(),"error":"Unable to start worker: "+str(exc)[:300]})
-        (active/job).unlink(missing_ok=True)
-        raise
+        request={"id": job, "workspace": name, "cwd": str(cwd), "argv": argv, "timeout": timeout,
+                 "created": iso(), "kind":kind, "worker_lease":1}
+        if remote is not None:request["remote"]=remote
+        write_json(p / "request.json", request)
+        write_json(p / "status.json", {"state": "queued_approval", "updated": iso()})
+        (active/job).touch(mode=0o600)
+        # Worker always verifies and obtains a live human approval; no bypass flag.
+        try:
+            subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve()), "_worker", job, "--lease-fd", str(lease)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                             start_new_session=True, close_fds=True, pass_fds=(lease,), cwd=str(ROOT))
+        except OSError as exc:
+            write_json(p/"status.json", {"state":"failed","updated":iso(),"error":"Unable to start worker: "+str(exc)[:300]})
+            (active/job).unlink(missing_ok=True)
+            raise
+    finally:
+        os.close(lease)
     return {"id": job, "state": "queued_approval", "workspace": name, "kind":kind}
 
 def ssh_registry(name):
@@ -256,8 +324,25 @@ def run_sandboxed(cwd, argv, timeout, logs, cancelled=lambda: False, progress=la
 
 def capture_process(cwd, command, env, timeout, logs, cancelled=lambda:False, progress=lambda **data:None):
     tick = time.monotonic()
-    child = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    if cancelled():
+        return {"state":"cancelled","exit_code":None,"elapsed_ms":0,
+                "bytes":{"stdout":0,"stderr":0},"truncated":False}
+    # No real request can inherit the write end. If this worker is abruptly
+    # killed, the guardian detects EOF and kills this one command group.
+    guard = str(pathlib.Path(__file__).resolve().with_name("cell_guard.py"))
+    read_fd, write_fd = os.pipe()
+    try:
+        # Isolated stdlib-only Python: the command environment's HOME is
+        # agent-writable, so never initialise the guardian's user site.
+        child = subprocess.Popen([sys.executable, "-I", "-S", guard, str(read_fd), *command],
+                                 cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 start_new_session=True, close_fds=True, pass_fds=(read_fd,))
+    except BaseException:
+        os.close(write_fd)
+        raise
+    finally:
+        os.close(read_fd)
     sel = selectors.DefaultSelector()
     counters = {"stdout": 0, "stderr": 0}
     totals = {"stdout": 0, "stderr": 0}
@@ -270,8 +355,9 @@ def capture_process(cwd, command, env, timeout, logs, cancelled=lambda:False, pr
             os.chmod(files[key].name, 0o600)
             sel.register(pipe, selectors.EVENT_READ, key)
         while child.poll() is None or sel.get_map():
-            if cancelled() or time.monotonic() - tick > timeout:
-                state = "cancelled" if cancelled() else "timed_out"
+            stopped = cancelled()
+            if stopped or time.monotonic() - tick > timeout:
+                state = "cancelled" if stopped else "timed_out"
                 try: os.killpg(child.pid, signal.SIGKILL)
                 except ProcessLookupError: pass
                 break
@@ -293,6 +379,8 @@ def capture_process(cwd, command, env, timeout, logs, cancelled=lambda:False, pr
                 last_progress = now
         code = child.wait(timeout=5)
     finally:
+        # Closing also activates the watchdog if our normal path raises.
+        os.close(write_fd)
         if child.poll() is None:
             try: os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError: pass
@@ -304,8 +392,22 @@ def capture_process(cwd, command, env, timeout, logs, cancelled=lambda:False, pr
     return {"state": state, "exit_code": code, "elapsed_ms": round((time.monotonic()-tick)*1000),
             "bytes": totals, "truncated": any(totals[k] > MAX_OUTPUT for k in totals)}
 
-def worker(job):
+def worker(job, lease_fd=None):
     p = job_dir(job)
+    try:
+        lease = acquire_job_lease(p, lease_fd)
+    except BlockingIOError:
+        return
+    try:
+        # A recovery or earlier invocation may have already finalised it.
+        if read_json(p/"status.json").get("state") in TERMINAL:
+            return
+        work_job(job, p)
+    finally:
+        os.close(lease)
+
+
+def work_job(job, p):
     # O_EXCL prevents duplicate worker invocations even if a caller repeats the command.
     try:
         fd = os.open(p/"worker.lock", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -374,8 +476,8 @@ def worker(job):
 
 def get_status(job):
     p = job_dir(job)
-    result = read_json(p/"status.json")
     request = read_json(p/"request.json")
+    result = reconcile_job(p, request, read_json(p/"status.json"))
     for name in ("stdout", "stderr"):
         path = p/(name+".log")
         if path.exists():
@@ -386,7 +488,7 @@ def get_status(job):
 
 def cancel(job):
     p = job_dir(job)
-    current = read_json(p/"status.json")
+    current = reconcile_job(p, read_json(p/"request.json"), read_json(p/"status.json"))
     if current["state"] not in TERMINAL:
         (p/"cancel").touch(mode=0o600)
     return {"id": job, "state": current["state"], "cancel_requested": current["state"] not in TERMINAL}
@@ -407,7 +509,8 @@ def recent_job_paths():
 
 def read_record(p):
     try:
-        return {"request": read_json(p/"request.json"), **read_json(p/"status.json")}
+        request=read_json(p/"request.json")
+        return {"request": request, **reconcile_job(p, request, read_json(p/"status.json"))}
     except (OSError, ValueError, KeyError):
         return None
 
@@ -618,8 +721,9 @@ def main():
     p = sub.add_parser("dashboard"); p.add_argument("id",nargs="?",default="")
     p = sub.add_parser("start-json"); p.add_argument("name"); p.add_argument("argv_json")
     p = sub.add_parser("start"); p.add_argument("--timeout",type=int,default=120); p.add_argument("name"); p.add_argument("argv",nargs=argparse.REMAINDER)
-    for action in ("status","cancel","_worker"):
+    for action in ("status","cancel"):
         p = sub.add_parser(action); p.add_argument("id")
+    p=sub.add_parser("_worker"); p.add_argument("id"); p.add_argument("--lease-fd",type=int)
     p = sub.add_parser("history"); p.add_argument("name",nargs="?")
     p = sub.add_parser("open"); p.add_argument("name",nargs="?")
     sub.add_parser("mcp")
@@ -639,7 +743,7 @@ def main():
             argv = [str(script), action, a.client, a.workspace]
         os.execv(str(script), argv)
 
-    if a.action == "_worker": worker(a.id); return
+    if a.action == "_worker": worker(a.id,a.lease_fd); return
     if a.action == "mcp": mcp(); return
     if a.action == "open":
         cwd = workspace(a.name) if a.name else pathlib.Path.home()

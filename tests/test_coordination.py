@@ -78,7 +78,9 @@ class CoordinationTests(unittest.TestCase):
                 self.wait_for(lambda: self.snapshot(c)["state"]=="cancelled")
                 gate.set()
                 self.wait_for(lambda: self.snapshot(a)["state"]==self.snapshot(b)["state"]=="running")
-                self.wait_for(lambda: self.snapshot(a).get("elapsed_ms",0)>0 and self.snapshot(b).get("elapsed_ms",0)>0)
+                self.wait_for(lambda: all(self.snapshot(j).get("elapsed_ms",0)>0
+                                          and self.snapshot(j).get("bytes",{}).get("stdout",0)>0
+                                          for j in (a,b)))
                 self.assertIn("alpha",self.snapshot(a)["stdout"])
                 self.assertIn("beta",self.snapshot(b)["stdout"])
                 self.assertNotIn("beta",self.snapshot(a)["stdout"])

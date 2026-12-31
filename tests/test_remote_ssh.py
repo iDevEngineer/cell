@@ -1,5 +1,5 @@
 """Approval/registry and actual authenticated loopback SSH checks. No real host or user key."""
-import importlib.machinery, importlib.util, json, os, pathlib, socket, subprocess, tempfile, time, unittest, threading
+import importlib.machinery, importlib.util, json, os, pathlib, select, socket, subprocess, tempfile, time, unittest, threading
 from unittest.mock import patch
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 loader=importlib.machinery.SourceFileLoader('cell_remote_test', str(ROOT/'bin/cell'))
@@ -36,7 +36,7 @@ class SSHTests(unittest.TestCase):
         # Bind only loopback; test key and known host are generated locally and removed after test.
         with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
         auth=self.root/'authorized_keys';auth.write_text((self.sshdir/'fixture_key.pub').read_text());auth.chmod(0o600)
-        remote=self.root/'remote.py';remote.write_text('''#!/usr/bin/python3\nimport os,shlex,sys\nargs=shlex.split(os.environ["SSH_ORIGINAL_COMMAND"])\nif args[0] not in ("/bin/echo","/usr/bin/false","/bin/sleep"):\n print("fixture rejects command",file=sys.stderr);sys.exit(9)\nos.execv(args[0],args)\n''');remote.chmod(0o700)
+        remote=self.root/'remote.py';remote.write_text(f'''#!/usr/bin/python3\nimport os,pathlib,shlex,sys\nargs=shlex.split(os.environ["SSH_ORIGINAL_COMMAND"])\nif args[0] not in ("/bin/echo","/usr/bin/false","/bin/sleep"):\n print("fixture rejects command",file=sys.stderr);sys.exit(9)\nif args[0]=="/bin/sleep": pathlib.Path({str(self.root/'remote-started')!r}).write_text("started")\nos.execv(args[0],args)\n''');remote.chmod(0o700)
         cfg=self.root/'sshd_config';cfg.write_text(f'''Port {port}\nListenAddress 127.0.0.1\nHostKey {self.host}\nPidFile {self.root}/sshd.pid\nAuthorizedKeysFile {auth}\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nPermitRootLogin no\nUsePAM no\nAllowUsers {self.user}\nDisableForwarding yes\nPermitUserEnvironment no\nPermitTTY no\nForceCommand /usr/bin/python3 {remote}\n''')
         subprocess.run(['/usr/sbin/sshd','-t','-f',str(cfg)],check=True)
         log=open(self.root/'sshd.log','wb');proc=subprocess.Popen(['/usr/sbin/sshd','-D','-e','-f',str(cfg)],stdout=log,stderr=log,start_new_session=True)
@@ -112,5 +112,86 @@ class SSHTests(unittest.TestCase):
         original=self.host_key;self.host_key=' '.join((self.sshdir/'fixture_key.pub').read_text().split()[:2]);self.add(port);self.host_key=original
         wrong=self.submit(cell.ssh_start,'alpha','fixture',['/bin/echo','not executed'],5)
         failed=self.work(wrong)[0];self.assertEqual(failed['state'],'failed');self.assertNotIn('not executed',failed['stdout']);self.assertIn('Host key verification failed',failed['stderr']);self.assertTrue(failed['remote_completion_unknown'])
+
+    def wait_for_remote_run(self, timeout=6):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            if (self.root/"remote-started").exists():return
+            time.sleep(.04)
+        self.fail("Isolated OpenSSH fixture never entered the remote command")
+
+    def test_real_running_ssh_cancellation_reports_uncertain_completion(self):
+        port=self.server(); self.add(port)
+        job=self.submit(cell.ssh_start,"alpha","fixture",["/bin/sleep","4"],8)
+        thread=threading.Thread(target=cell.worker,args=(job,))
+        with patch.object(cell,"approved_message",return_value=True):
+            try:
+                thread.start()
+                self.wait_for_remote_run()
+                self.assertEqual(cell.get_status(job)["state"],"running")
+                self.assertTrue(cell.cancel(job)["cancel_requested"])
+                thread.join(6)
+            finally:
+                if thread.is_alive():
+                    cell.cancel(job);thread.join(8)
+        self.assertFalse(thread.is_alive())
+        result=cell.get_status(job)
+        self.assertEqual(result["state"],"cancelled",result)
+        self.assertTrue(result["remote_completion_unknown"])
+        self.assertFalse((cell.STATE/"active-jobs"/job).exists())
+
+    def test_real_transport_drop_during_remote_command_does_not_retry(self):
+        # A loopback-only byte relay lets the test sever an authenticated SSH
+        # connection after observing the fixture begin its remote command,
+        # without killing an unrelated process or depending on any real host.
+        upstream_port=self.server()
+        relay=socket.socket()
+        relay.bind(("127.0.0.1",0));relay.listen(1);relay.settimeout(6)
+        port=relay.getsockname()[1]
+        stop=threading.Event(); connections=[]; errors=[]
+        def forward():
+            try:
+                with relay:
+                    client,_=relay.accept()
+                    connections.append(1)
+                    with client, socket.create_connection(("127.0.0.1",upstream_port),timeout=3) as server:
+                        client.settimeout(2);server.settimeout(2)
+                        while not stop.is_set():
+                            readable,_,_=select.select([client,server],[],[],.05)
+                            for src in readable:
+                                block=src.recv(65536)
+                                if not block:return
+                                dst=server if src is client else client
+                                dst.sendall(block)
+            except OSError as exc:
+                if not stop.is_set():errors.append(str(exc))
+        proxy=threading.Thread(target=forward)
+        proxy.start()
+        job=None;thread=None
+        try:
+            self.add(port)
+            job=self.submit(cell.ssh_start,"alpha","fixture",["/bin/sleep","4"],8)
+            thread=threading.Thread(target=cell.worker,args=(job,))
+            with patch.object(cell,"approved_message",return_value=True):
+                thread.start()
+                self.wait_for_remote_run()
+                self.assertEqual(cell.get_status(job)["state"],"running")
+                stop.set()  # closes both sockets; the server-side work is not assumed stopped
+                proxy.join(4)
+                thread.join(6)
+            self.assertFalse(proxy.is_alive());self.assertFalse(thread.is_alive())
+            self.assertEqual(errors,[])
+            result=cell.get_status(job)
+            self.assertEqual(result["state"],"failed",result)
+            self.assertEqual(result["exit_code"],255)
+            self.assertTrue(result["remote_completion_unknown"])
+            with patch.object(cell,"approved_message") as approval, patch.object(cell,"capture_process") as run:
+                cell.worker(job)
+                approval.assert_not_called();run.assert_not_called()
+            self.assertEqual(connections,[1])
+        finally:
+            stop.set()
+            if thread is not None and thread.is_alive(): cell.cancel(job);thread.join(10)
+            proxy.join(7)
 
 if __name__=='__main__':unittest.main()
