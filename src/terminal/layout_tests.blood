@@ -615,3 +615,19 @@ test "ly_focus_dir navigates 2x2 grid, blocks at outer edges, and prefers overla
     assert ly_focus_dir(mut ws2, NavDir.Right, bounds)
     assert ly_active_pane(ws2) == .Some(r_bot)
 }
+
+test "Cell split left and up place new panes on the requested side" {
+    let (ws, old) = ly_workspace_new()
+    let .Some(left) = ly_split(mut ws, .Horizontal, true) else { assert false; return }
+    assert ly_active_pane(ws) == .Some(left)
+    let bounds = ui.Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }
+    let layout = ly_compute_rects(ws, bounds, 4.0)
+    assert layout.panes[0u64].pane == left && layout.panes[0u64].rect.x == 0.0
+    assert layout.panes[1u64].pane == old && layout.panes[1u64].rect.x > 0.0
+    let .Some(up) = ly_split(mut ws, .Vertical, true) else { assert false; return }
+    let next = ly_compute_rects(ws, bounds, 4.0)
+    assert next.panes[0u64].pane == up && next.panes[0u64].rect.y == 0.0
+    assert next.panes[1u64].pane == left && next.panes[1u64].rect.y > 0.0
+    assert next.panes[2u64].pane == old
+    assert ly_active_pane(ws) == .Some(up)
+}

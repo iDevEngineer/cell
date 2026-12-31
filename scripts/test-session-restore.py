@@ -32,13 +32,13 @@ shell = root / 'isolated-shell'
 # A fresh inert process for each pane, logs cwd/argv with absolute paths and no interactive dotfiles.
 shell.write_text('#!/usr/bin/python3\nimport sys, os, json, time\np='+repr(str(log))+'\nwith open(p,"a") as f: f.write(json.dumps({"cwd":os.getcwd(),"argv":sys.argv[1:]})+"\\n")\nwhile True: time.sleep(1)\n')
 shell.chmod(0o700)
-def leaf(n, cwd):
-    return {"kind":0,"first":0,"second":0,"ratio":0.0,"pane":n,"cwd":str(cwd)}
+def leaf(n, cwd, title=None):
+    return {"kind":0,"first":0,"second":0,"ratio":0.0,"pane":n,"cwd":str(cwd), **({"title":title} if title else {})}
 def split(kind, first, second, ratio):
     return {"kind":kind,"first":first,"second":second,"ratio":ratio,"pane":0,"cwd":""}
 seed = {"version":1,"windows":[
     {"width":900,"height":650,"active":1,"tabs":[
-        {"root":4,"focus":110,"title":"Build 雪","nodes":[leaf(19,paths[0]),leaf(110,paths[1]),leaf(20,paths[2]),split(2,1,2,.45),split(1,0,3,.35)]},
+        {"root":4,"focus":110,"title":"Build 雪","nodes":[leaf(19,paths[0],"Terminal 雪"),leaf(110,paths[1]),leaf(20,paths[2]),split(2,1,2,.45),split(1,0,3,.35)]},
         {"root":0,"focus":88,"nodes":[leaf(88,paths[3])]}]},
     {"width":800,"height":600,"active":0,"tabs":[{"root":0,"focus":999,"nodes":[leaf(999,paths[4])]}]}]}
 snapshot = conf / 'config.toml.session.json'
@@ -49,7 +49,7 @@ env.pop('CELL_NO_RESTORE',None)
 def signature(data):
     def build(tab,index):
         node=tab["nodes"][index]
-        if node["kind"]==0: return (0, str(pathlib.Path(node["cwd"]).resolve()))
+        if node["kind"]==0: return (0, str(pathlib.Path(node["cwd"]).resolve()), node.get("title"))
         return (node["kind"],round(node["ratio"],3),build(tab,node["first"]),build(tab,node["second"]))
     return [(w["active"], [(build(t,t["root"]), next(n["cwd"] for n in t["nodes"] if n["kind"]==0 and n["pane"] == t["focus"]), t.get("title")) for t in w["tabs"]]) for w in data["windows"]]
 want = signature(seed)

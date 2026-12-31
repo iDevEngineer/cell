@@ -9,6 +9,9 @@ priv enum BtAction {
     Unbound,
     NewTab,
     RenameTab,
+    RenameTerminal,
+    ResetTerminal,
+    ToggleInspector,
     ToggleReadOnly,
     CloseTab,
     ClosePane,
@@ -20,6 +23,8 @@ priv enum BtAction {
     MoveTabLeft,
     MoveTabRight,
     SplitRight,
+    SplitLeft,
+    SplitUp,
     SplitDown,
     FocusLeft,
     FocusRight,
@@ -110,10 +115,13 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 48] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 53] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.RenameTab, "rename_tab"),
+    (BtAction.RenameTerminal, "rename_terminal"),
+    (BtAction.ResetTerminal, "reset_terminal"),
+    (BtAction.ToggleInspector, "toggle_terminal_inspector"),
     (BtAction.ToggleReadOnly, "toggle_read_only"),
     (BtAction.CloseTab, "close_tab"),
     (BtAction.ClosePane, "close_surface"),
@@ -133,6 +141,8 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 48] = [
     (BtAction.MoveTabLeft, "move_tab:-1"),
     (BtAction.MoveTabRight, "move_tab:1"),
     (BtAction.SplitRight, "new_split:right"),
+    (BtAction.SplitLeft, "new_split:left"),
+    (BtAction.SplitUp, "new_split:up"),
     (BtAction.SplitDown, "new_split:down"),
     (BtAction.FocusLeft, "goto_split:left"),
     (BtAction.FocusRight, "goto_split:right"),
@@ -602,6 +612,9 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         .Unbound
         | .NewTab
         | .RenameTab
+        | .RenameTerminal
+        | .ResetTerminal
+        | .ToggleInspector
         | .ToggleReadOnly
         | .CloseTab
         | .ClosePane
@@ -611,6 +624,8 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .MoveTabLeft
         | .MoveTabRight
         | .SplitRight
+        | .SplitLeft
+        | .SplitUp
         | .SplitDown
         | .EqualizeSplits
         | .ToggleZoom
@@ -932,6 +947,9 @@ priv fn km_palette_entries_for(
 
     km_push_palette_cmd(mut out, bindings, platform, "New Tab", "Tabs", .NewTab)
     km_push_palette_cmd(mut out, bindings, platform, "Rename Tab", "Tabs", .RenameTab)
+    km_push_palette_cmd(mut out, bindings, platform, "Change Terminal Title", "Panes", .RenameTerminal)
+    km_push_palette_cmd(mut out, bindings, platform, "Reset Terminal", "Panes", .ResetTerminal)
+    km_push_palette_cmd(mut out, bindings, platform, "Toggle Terminal Inspector", "Panes", .ToggleInspector)
     km_push_palette_cmd(mut out, bindings, platform, "Close Tab", "Tabs", .CloseTab)
     km_push_palette_cmd(mut out, bindings, platform, "Next Tab", "Tabs", .NextTab)
     km_push_palette_cmd(mut out, bindings, platform, "Previous Tab", "Tabs", .PrevTab)
@@ -939,6 +957,8 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Move Tab Right", "Tabs", .MoveTabRight)
 
     km_push_palette_cmd(mut out, bindings, platform, "Split Right", "Panes", .SplitRight)
+    km_push_palette_cmd(mut out, bindings, platform, "Split Left", "Panes", .SplitLeft)
+    km_push_palette_cmd(mut out, bindings, platform, "Split Up", "Panes", .SplitUp)
     km_push_palette_cmd(mut out, bindings, platform, "Split Down", "Panes", .SplitDown)
     km_push_palette_cmd(mut out, bindings, platform, "Close Pane", "Panes", .ClosePane)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Read-only Pane", "Panes", .ToggleReadOnly)

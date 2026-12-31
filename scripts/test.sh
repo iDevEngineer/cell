@@ -12,8 +12,9 @@ tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/vt/{screen,term
 tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{abi.blood,gpu_abi_tests.blood,mac_shell_tests.blood,mac/ui_types.h,mac/shell_mac.m}
 /usr/bin/python3 patches/window-opacity.py
 /usr/bin/python3 patches/command-finish.py
-tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{host/abi.blood,host/pointer_cursor_tests.blood,ui_host_abi.h,mac/smoke_mac.m}
+tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{host/abi.blood,host/pointer_cursor_tests.blood,ui_host_abi.h,ui_host_abi_gen.h,mac/smoke_mac.m}
 /usr/bin/python3 patches/display-ergonomics.py
+/usr/bin/python3 patches/context-menu.py
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store test --engine native apps/bterm)
 # Test the native transparent pointer wire discriminant and host cursor lifecycle.
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store test --engine native ui.pointer_cursor_tests)

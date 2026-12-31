@@ -15,7 +15,7 @@ Cell stores native TOML settings in `~/.config/cell/config.toml`. Settings edits
 | `background-opacity-cells` | No switch yet. Default background is transparent at the selected opacity; explicitly coloured cell backgrounds stay opaque. |
 | `window-padding-x`, `window-padding-y` | `padding_x`, `padding_y`, in logical points. |
 | `window-padding-balance` | `padding_balance`: centres any leftover fractional grid space, keeping the same PTY dimensions. |
-| `window-save-state` | Geometry, tabs, splits, working directories and focus are restored on ordinary launches. Fresh login shells, not live process replay. No separate mode setting. |
+| `window-save-state` | Geometry, tabs, splits, working directories, explicit tab and terminal titles, and focus are restored on ordinary launches. Fresh login shells, not live process replay. No separate mode setting. |
 | `unfocused-split-opacity` | `unfocused_split_opacity`; dims inactive split panes. |
 
 ## Behaviour and macOS
@@ -53,6 +53,21 @@ Optional `quick_terminal_hotkey = "ctrl+grave"` registers a global toggle. `quic
 | Cmd+plus/minus/zero | Built in: font increase/decrease/reset by one point; use canonical actions without numeric suffixes. |
 | Cmd+K / Cmd+, / Cmd+Shift+, / Cmd+Shift+P | Built in: clear scrollback (not necessarily the current application screen), open Settings pane, reload TOML, command palette. |
 | Cmd+R (`toggle_readonly`) | Toggles the active pane read-only. Prevents user input to the PTY while preserving output, selection, searching and scrolling. Not an agent execution sandbox. Native action: `toggle_read_only`. |
+
+## Terminal context menu (macOS)
+
+Right-click or Control-click a terminal pane to access the native menu. In mouse-aware programs, Shift-right-click requests Cell's menu instead of the application's mouse action. Context actions apply to the pane clicked, not an unrelated focused pane.
+
+| Action | Behaviour / configurable action |
+| --- | --- |
+| Copy / Paste | Copy appears when text is selected. Paste respects the existing safe-paste and read-only guards and is unavailable if no text is on the clipboard. |
+| Split Right / Left / Down / Up | Focuses the new pane in the chosen direction: `new_split:right`, `new_split:left`, `new_split:down`, `new_split:up`. |
+| Close Split | Uses the existing close and confirmation policy (`close_surface`). |
+| Reset Terminal | Resets the local emulator, clears its screen and scrollback and restores terminal modes; does not restart the running shell or send a reset command to a remote host (`reset_terminal`). |
+| Toggle Terminal Inspector | Displays the live pane's grid, scrollback, terminal modes, cursor, palette and graphics information (`toggle_terminal_inspector`). |
+| Terminal Read-only | Toggles that pane's input guard (`toggle_read_only`). |
+| Change Tab Title / Change Terminal Title | Independent names, retained in the private session snapshot. Choose Automatic to clear the override (`rename_tab`, `rename_terminal`). |
+| AutoFill | Native macOS system-provided submenu when available. Cell does not retrieve or store passwords or contact/card details. |
 
 ## Remaining configuration gaps
 

@@ -164,7 +164,7 @@ priv enum BtConfirmKind {
 priv enum BtOverlay {
     None,
     AgentJobs,
-    RenameTab { tab: TabId, draft: str },
+    RenameTab { tab: TabId, draft: str, pane: Option<PaneId> = .None },
     Palette { query: str, selected: u64 },
     Confirm { kind: BtConfirmKind, running_count: u64, title: str, native_alert: Option<ui.AlertId> = .None },
 }
@@ -196,6 +196,7 @@ priv enum BtMsg {
     AgentAttachCodex,
     AgentAttachClaude,
     CloseOverlay,
+    CloseInspector,
     CloseSettings,
     SettingsTab(BtSettingsTab),
     PickTheme(u64),
@@ -256,6 +257,7 @@ priv struct BtPaneEntry {
     exit_status: str,
     is_remote: bool,
     read_only: bool = false,
+    custom_title: Option<str> = .None,
     notif_buf: Vec<DmNotifPending>,
     priv command_finish: DmCommandFinish = DmCommandFinish {},
     a11y_tracker: DmA11yTracker,
@@ -286,6 +288,7 @@ priv struct BtWinModel {
     overlay: BtOverlay,
     settings: Option<BtSettingsPane> = .None,
     settings_focused: bool = false,
+    inspector_open: bool = false,
     settings_preferred_height: Option<f32> = .None,
     palette_entries: Vec<BtPaletteEntry>,
     palette_filtered: Vec<u64>,
@@ -534,7 +537,7 @@ priv fn bt_tab_label(m: BtWinModel, tab: LyTab, idx: u64) -> str {
         if !custom.is_empty() { return ch_truncate_utf8(custom, CH_TAB_LABEL_CHARS) }
     }
     if bt_find_pane_idx(m.panes.view_of(), tab.focused) is .Some(pi) {
-        let title = ch_sanitize_title(m.panes[pi].title)
+        let title = ch_sanitize_title(m.panes[pi].custom_title ?? m.panes[pi].title)
         if !title.is_empty() && title != dm_DEFAULT_TITLE {
             return ch_truncate_utf8(title, CH_TAB_LABEL_CHARS)
         }
@@ -1594,6 +1597,20 @@ priv fn ch_read_only_badge(mut v: ui.View<BtMsg>, pal: ChPalette) {
     }
 }
 
+priv fn ch_pane_title_badge(title: str, mut v: ui.View<BtMsg>, pal: ChPalette) {
+    v.col("pane_title_anchor", ui.Box {
+        h: .Fill, align: .Start, justify: .End,
+        pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 5.0 },
+    }) { mut v =>
+        v.decorative()
+        v.row("pane_title_badge", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 },
+            align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(chip_style(pal)) }) { mut v =>
+            v.decorative()
+            v.text("title", ch_truncate_utf8(title, CH_TAB_LABEL_CHARS), ch_text_style(mut v, ch_ink(pal), 11.0, bt_FACE_UI_MEDIUM))
+        }
+    }
+}
+
 priv fn draw_focus_tick(mut v: ui.View<BtMsg>, pal: ChPalette) {
     v.row("focus_tick", ui.Box {
         pad: ui.Insets { left: 18.0, top: 4.0, right: 0.0, bottom: 0.0 },
@@ -1639,6 +1656,7 @@ priv fn bt_draw_split_node(
                 if found is .Some(pi) {
                     ui.terminal.view_pane(m.panes[pi].state, mut v)
                     if m.panes[pi].read_only { ch_read_only_badge(mut v, pal) }
+                    if m.panes[pi].custom_title is .Some(title) { ch_pane_title_badge(title, mut v, pal) }
                 }
                 // Dimmed neighbors already single out the focused pane.
                 let undimmed = m.cfg.unfocused_split_opacity >= 0.995
@@ -1698,7 +1716,10 @@ priv fn bt_draw_workspace(
                         ui.terminal.view_pane(m.panes[pi].state, mut v)
                     }
                 }
-                if found is .Some(pi) && m.panes[pi].read_only { ch_read_only_badge(mut v, pal) }
+                if found is .Some(pi) {
+                    if m.panes[pi].read_only { ch_read_only_badge(mut v, pal) }
+                    if m.panes[pi].custom_title is .Some(title) { ch_pane_title_badge(title, mut v, pal) }
+                }
                 v.col("bt_zoom_wrap", ui.Box {
                     h: .Fill, align: .End, justify: .End,
                     pad: ui.Insets { left: 0.0, top: 0.0, right: 14.0, bottom: 14.0 },
@@ -1867,7 +1888,9 @@ priv fn draw_shortcut(
 priv fn ch_command_symbol(action: BtAction) -> str {
     match action {
         .NewTab => "plus.square.on.square",
-        .RenameTab => "pencil",
+        .RenameTab | .RenameTerminal => "pencil",
+        .ResetTerminal => "arrow.clockwise",
+        .ToggleInspector => "scope",
         .ToggleReadOnly => "lock",
         .CloseTab => "xmark",
         .ClosePane => "xmark.square",
@@ -1877,8 +1900,8 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .MoveTabLeft => "arrow.left.to.line",
         .MoveTabRight => "arrow.right.to.line",
         .SelectTab(_) => "rectangle.stack",
-        .SplitRight => "rectangle.split.2x1",
-        .SplitDown => "rectangle.split.1x2",
+        .SplitRight | .SplitLeft => "rectangle.split.2x1",
+        .SplitDown | .SplitUp => "rectangle.split.1x2",
         .FocusLeft => "arrow.left",
         .FocusRight => "arrow.right",
         .FocusUp => "arrow.up",
@@ -3625,7 +3648,7 @@ priv fn bt_draw_confirm(
     }
 }
 
-priv fn bt_draw_rename(m: BtWinModel, pal: ChPalette, draft: str, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_rename(m: BtWinModel, pal: ChPalette, draft: str, pane: Option<PaneId>, mut v: ui.View<BtMsg>) {
     let card_w = ch_clamp_dim(m.win_w, 420.0)
     v.stack("bt_rename_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.62, light: 0.24 })) { mut v =>
         ch_backdrop(mut v, .CloseOverlay)
@@ -3634,16 +3657,16 @@ priv fn bt_draw_rename(m: BtWinModel, pal: ChPalette, draft: str, mut v: ui.View
             v.col("shadow", ch_shadow_box(mut v, pal, card_w, .Hug)) { mut v =>
                 v.col("card", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), style: ch_sheet_style(mut v, pal) }) { mut v =>
                     v.describe_dialog()
-                    v.describe_label("Rename tab")
-                    v.text("heading", "Rename tab", ch_text_style(mut v, ch_ink(pal), 16.0, bt_FACE_UI_BOLD))
+                    v.describe_label(if pane is .Some(_) { "Change terminal title" } else { "Change tab title" })
+                    v.text("heading", if pane is .Some(_) { "Change terminal title" } else { "Change tab title" }, ch_text_style(mut v, ch_ink(pal), 16.0, bt_FACE_UI_BOLD))
                     v.text_box("draft", if draft.is_empty() { "Automatic title ▏" } else { "${draft} ▏" }, .Fill, .Hug,
                         ch_text_style(mut v, ch_ink(pal), 14.0, bt_FACE_UI_REGULAR))
                     v.text_box("hint", "Type or paste a name. Return saves. Escape cancels.", .Fill, .Hug,
                         ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
                     v.row("buttons", ui.Box { gap: 7.0, align: .Center }) { mut v =>
                         draw_small_button(mut v, pal, "Cancel", "Cancel rename", .CloseOverlay)
-                        draw_small_button(mut v, pal, "Automatic", "Restore automatic tab title", .RenameAutomatic)
-                        draw_small_button(mut v, pal, "Save", "Save tab title", .RenameSave)
+                        draw_small_button(mut v, pal, "Automatic", "Restore automatic title", .RenameAutomatic)
+                        draw_small_button(mut v, pal, "Save", "Save title", .RenameSave)
                     }
                 }
             }
@@ -3693,11 +3716,20 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 bt_draw_settings(m, pal, settings.tab, settings_h, mut v)
             }
         }
+        if m.inspector_open && (m.overlay is BtOverlay.None) {
+            if ly_active_pane(m.ws) is .Some(pid) {
+                if bt_find_pane_idx(m.panes.view_of(), pid) is .Some(pi) {
+                    let snap = bt_inspect_capture(m.panes[pi].state.term, m.theme, m.cfg.theme,
+                        "", ly_pane_raw(pid), m.ws.tabs.len(), ly_pane_count(m.ws.tabs[m.ws.active]), m.panes[pi].is_remote)
+                    bt_draw_inspector(snap, pal, m.win_w, m.win_h - settings_h, bar_h, mut v)
+                }
+            }
+        }
         bt_draw_toasts(m, pal, bar_h, mut v)
         match m.overlay {
             .None => {}
             .AgentJobs => bt_draw_agent_panel(m, pal, mut v),
-            .RenameTab { draft, .. } => bt_draw_rename(m, pal, draft, mut v),
+            .RenameTab { draft, pane, .. } => bt_draw_rename(m, pal, draft, pane, mut v),
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Confirm { kind, running_count, title, native_alert } => {
                 if native_alert is .None {

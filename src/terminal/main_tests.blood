@@ -2293,3 +2293,84 @@ test "Cell read-only host routing blocks real PTY writes allows protocol replies
     }
     }
 }
+
+test "Cell context menu respects mouse-aware apps, pane focus and read-only state" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let right = 1u32 << ui.engine.BUTTON_SHIFT
+        let p0 = app.wins[0u64].model.panes[0u64].id
+        let p1 = app.wins[0u64].model.panes[1u64].id
+        // The fixture starts with xterm mouse reporting enabled.
+        assert !bt_context_click(app.wins[0u64].model.panes[0u64], right, .MacOs)
+        assert bt_context_click(app.wins[0u64].model.panes[0u64], right | 2u32, .MacOs)
+        assert !bt_context_click(app.wins[0u64].model.panes[0u64], 8u32, .MacOs)
+        let actions: Vec<ui.terminal.PaneAction> = []
+        app.wins[0u64].model.panes[1u64].state.feed("\x1b[?1002l", 0u64, mut actions)
+        assert bt_context_click(app.wins[0u64].model.panes[1u64], right, .MacOs)
+        assert bt_context_click(app.wins[0u64].model.panes[1u64], 8u32, .MacOs)
+        assert !bt_context_click(app.wins[0u64].model.panes[1u64], 0u32, .MacOs)
+        assert !bt_context_click(app.wins[0u64].model.panes[1u64], right, .Other)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, right, 650i32*16i32, 200i32*16i32), "", mux, 0u64)
+        assert ly_active_pane(app.wins[0u64].model.ws) == .Some(p1)
+        assert app.wins[0u64].pane_buttons_down == 0u8
+        assert app.wins[0u64].chrome_buttons_down == 0u8
+        assert app.wins[0u64].model.panes[1u64].state.drag is .None
+        // A cancelled menu does not write or change the other pane.
+        assert !app.wins[0u64].model.panes[0u64].read_only
+        assert bt_context_action(0u64) is .None
+        assert bt_context_action(99u64) is .None
+        assert bt_context_action(4u64) == .Some(.SplitLeft)
+        assert bt_context_action(6u64) == .Some(.SplitUp)
+        assert bt_context_action(10u64) == .Some(.ToggleReadOnly)
+        bt_exec_action(mut app, 1u64, .ToggleReadOnly, mux, 0u64)
+        assert app.wins[0u64].model.panes[1u64].read_only
+        assert (bt_context_flags(app.wins[0u64].model, 1u64) & 2u64) != 0u64
+        assert ly_focus_pane(mut app.wins[0u64].model.ws, p0)
+        assert !app.wins[0u64].model.panes[0u64].read_only
+    }
+    }
+}
+
+test "Cell terminal title is independent of tab title and reset preserves live pane" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let pid = app.wins[0u64].model.panes[0u64].id
+        let mux_id = app.wins[0u64].model.panes[0u64].mux_id
+        bt_exec_action(mut app, 1u64, .RenameTab, mux, 0u64)
+        bt_rename_append(mut app.wins[0u64], "Tab A")
+        bt_handle_msg(mut app, 1u64, .RenameSave, mux, 0u64)
+        bt_exec_action(mut app, 1u64, .RenameTerminal, mux, 0u64)
+        bt_rename_append(mut app.wins[0u64], "Pane A")
+        bt_handle_msg(mut app, 1u64, .RenameSave, mux, 0u64)
+        assert app.wins[0u64].model.ws.tabs[0u64].title == .Some("Tab A")
+        assert app.wins[0u64].model.panes[0u64].custom_title == .Some("Pane A")
+        let actions: Vec<ui.terminal.PaneAction> = []
+        app.wins[0u64].model.panes[0u64].state.feed("\x1b[?1049hHELLO", 0u64, mut actions)
+        assert app.wins[0u64].model.panes[0u64].state.term.is_alt_screen()
+        bt_exec_action(mut app, 1u64, .ResetTerminal, mux, 0u64)
+        assert !app.wins[0u64].model.panes[0u64].state.term.is_alt_screen()
+        assert app.wins[0u64].model.panes[0u64].state.term.modes().mouse_tracking is .None
+        assert app.wins[0u64].model.panes[0u64].id == pid
+        assert app.wins[0u64].model.panes[0u64].mux_id == mux_id
+        assert app.wins[0u64].model.panes[0u64].custom_title == .Some("Pane A")
+        bt_exec_action(mut app, 1u64, .RenameTerminal, mux, 0u64)
+        bt_handle_msg(mut app, 1u64, .RenameAutomatic, mux, 0u64)
+        assert app.wins[0u64].model.panes[0u64].custom_title is .None
+        assert app.wins[0u64].model.ws.tabs[0u64].title == .Some("Tab A")
+        bt_exec_action(mut app, 1u64, .ToggleInspector, mux, 0u64)
+        assert app.wins[0u64].model.inspector_open
+        assert bt_pointer_in_inspector(app.wins[0u64].model, 700.0, 200.0)
+        assert !bt_pointer_in_inspector(app.wins[0u64].model, 100.0, 200.0)
+        bt_handle_msg(mut app, 1u64, .CloseInspector, mux, 0u64)
+        assert !app.wins[0u64].model.inspector_open
+    }
+    }
+}

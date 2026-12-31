@@ -720,7 +720,7 @@ priv fn bt_insp_draw_header(snap: BtInspSnapshot, pal: ChPalette, panel_w: f32, 
                 hover_bg: .Some(ch_press(pal)), pressed_bg: .Some(ch_line(pal, 0.20)),
             }),
         }) { mut v =>
-            v.on_click(BtMsg.CloseOverlay)
+            v.on_click(BtMsg.CloseInspector)
             v.describe_label("Close Inspector")
             ch_symbol(mut v, "xmark", 15.0, 11.0, ch_quiet(pal), true, .Some(ch_ink(pal)))
         }

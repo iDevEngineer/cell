@@ -583,7 +583,7 @@ priv fn ly_set_unread(mut ws: LyWorkspace, pane: PaneId, unread: bool) -> bool {
     true
 }
 
-priv fn ly_split(mut ws: LyWorkspace, dir: SplitDir) -> Option<PaneId> {
+priv fn ly_split(mut ws: LyWorkspace, dir: SplitDir, before: bool = false) -> Option<PaneId> {
     if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
         return .None
     }
@@ -598,9 +598,9 @@ priv fn ly_split(mut ws: LyWorkspace, dir: SplitDir) -> Option<PaneId> {
     let new_pane: PaneId = ly_alloc_pane(mut ws)
     let split_id: SplitId = ly_alloc_split(mut ws)
     let first_idx: u64 = ws.tabs[active].nodes.len()
-    ws.tabs[active].nodes.push(LyNode.Leaf { pane: old_pane })
+    ws.tabs[active].nodes.push(LyNode.Leaf { pane: if before { new_pane } else { old_pane } })
     let second_idx: u64 = ws.tabs[active].nodes.len()
-    ws.tabs[active].nodes.push(LyNode.Leaf { pane: new_pane })
+    ws.tabs[active].nodes.push(LyNode.Leaf { pane: if before { old_pane } else { new_pane } })
     ws.tabs[active].nodes[loc.node_idx] = LyNode.Split {
         id: split_id,
         dir,
