@@ -28,7 +28,8 @@ Instead of making developers watch every command in a terminal window, Cell lets
 ## Everyday terminal
 
 - Native windows, tabs, nested splits, scrollback, search and command palette.
-- Configurable themes, clipboard policy, fonts, cursor shape and width, padding and text spacing.
+- **Cell Dark** (default) and **Cell Light** signature themes: burgundy and warm ivory surfaces, crimson accents and coordinated ANSI colours. Choose either in Settings → Appearance; all existing themes remain available.
+- Configurable clipboard policy, fonts, cursor shape and width, padding and text spacing.
 - Docked Settings beneath the terminal, with larger readable controls and independent scrolling. Drag the top divider to resize the pane; the chosen height is retained when reopening Settings in the same window. Open or close with the settings button or keyboard shortcut; click the terminal to return typing focus while Settings stays visible.
 - **Synced Sans** as the interface typeface, with a bundled fixed-width Synced Sans derivative available for the terminal grid.
 - Window geometry, tabs, split layouts, focus and working directory recovery on normal launches. Layout recovery opens fresh shells; it does not replay previous commands.
@@ -181,7 +182,7 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure. No comparative speed claim is made for this release.
 
-**Current local alpha: v0.1.0, build 16.** On 31 December 2026, 227 regression tests passed (182 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
+**Current local alpha: v0.1.0, build 17.** On 31 December 2026, 229 regression tests passed (184 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
 
 To reproduce the standard suite, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
 

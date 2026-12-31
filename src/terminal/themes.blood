@@ -3,8 +3,8 @@
 /// pulling in the GUI host loop.
 namespace bterm
 
-/// Canonical display names for the 42 built-in terminal themes.
-priv const BT_THEME_NAMES: [str; 42] = [
+/// Canonical display names for the 44 built-in terminal themes.
+priv const BT_THEME_NAMES: [str; 44] = [
     "Blood Dark",
     "Blood Light",
     "Catppuccin Mocha",
@@ -47,10 +47,12 @@ priv const BT_THEME_NAMES: [str; 42] = [
     "Poimandres",
     "Oxocarbon Dark",
     "Oxocarbon Light",
+    "Cell Dark",
+    "Cell Light",
 ]
 
 /// Whether each entry of `BT_THEME_NAMES` (same index) is a dark palette.
-priv const BT_THEME_IS_DARK: [bool; 42] = [
+priv const BT_THEME_IS_DARK: [bool; 44] = [
     true,  // Blood Dark
     false, // Blood Light
     true,  // Catppuccin Mocha
@@ -93,12 +95,14 @@ priv const BT_THEME_IS_DARK: [bool; 42] = [
     true,  // Poimandres
     true,  // Oxocarbon Dark
     false, // Oxocarbon Light
+    true,  // Cell Dark
+    false, // Cell Light
 ]
 
-/// Built-in themes as indexes into `BT_THEME_NAMES`, in list order: Blood Dark and Blood Light
+/// Built-in themes as indexes into `BT_THEME_NAMES`, in list order: Cell Dark and Cell Light
 /// first, then the rest by name. Callers filter by `BT_THEME_IS_DARK` so appearance has one owner.
-priv const THEME_DISPLAY_ORDER: [u64; 42] = [
-    0, 1, 29, 31, 30, 15, 3, 16, 2, 35, 34, 8, 24, 25, 36, 37, 13, 14, 6, 7, 27,
+priv const THEME_DISPLAY_ORDER: [u64; 44] = [
+    42, 43, 29, 31, 30, 0, 1, 15, 3, 16, 2, 35, 34, 8, 24, 25, 36, 37, 13, 14, 6, 7, 27,
     28, 26, 32, 33, 9, 22, 10, 23, 40, 41, 39, 5, 21, 20, 11, 12, 4, 19, 18, 17, 38,
 ]
 
@@ -119,9 +123,9 @@ priv struct BtThemeSpec {
     ansi: [u32; 16],
 }
 
-/// Palettes for `BT_THEME_NAMES[2..42]`, indexed by `theme_idx - 2`.
+/// Palettes for `BT_THEME_NAMES[2..44]`, indexed by `theme_idx - 2`.
 /// Indices 0 and 1 delegate to `ui.terminal.Theme.dark()` and `ui.terminal.Theme.light()`.
-priv const BT_THEME_PALETTES: [BtThemeSpec; 40] = [
+priv const BT_THEME_PALETTES: [BtThemeSpec; 42] = [
     BtThemeSpec { sel_alpha: 0.50, // Catppuccin Mocha
         base: [0xcdd6f4, 0x1e1e2e, 0xf5e0dc, 0x1e1e2e, 0x585b70, 0x584c32, 0x8f7438, 0x89b4fa],
         ansi: [0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
@@ -322,6 +326,18 @@ priv const BT_THEME_PALETTES: [BtThemeSpec; 40] = [
         ansi: [0x161616, 0xd02670, 0x198038, 0x8a6a00, 0x0f62fe, 0x8a3ffc, 0x007d79, 0x525252,
                0x6f6f6f, 0xee5396, 0x24a148, 0xb28600, 0x4589ff, 0xbe95ff, 0x08bdba, 0x262626],
     },
+    // Cell signature palettes: warm near-black/plasma ivory, crimson caret,
+    // softly coordinated but distinct ANSI hues, and high-contrast search highlights.
+    BtThemeSpec { sel_alpha: 0.65, // Cell Dark
+        base: [0xf7ede9, 0x180f15, 0xff7181, 0x180f15, 0x713847, 0x543b22, 0x765229, 0x92b8ed],
+        ansi: [0x8f7983, 0xff7181, 0x8bd6ac, 0xf4bf77, 0x92b8ed, 0xd9a4d5, 0x76cdc8, 0xd5bfc7,
+               0xa38b96, 0xff9aa5, 0xb3eac5, 0xffdaaa, 0xb7d3ff, 0xf4c3eb, 0xa8ece2, 0xfff6f1],
+    },
+    BtThemeSpec { sel_alpha: 0.50, // Cell Light
+        base: [0x38212c, 0xfff7f3, 0xaa2342, 0xfff7f3, 0xe8aab7, 0xf5dda2, 0xeabf75, 0x28558e],
+        ansi: [0x38212c, 0xaa2342, 0x206344, 0x805500, 0x28558e, 0x823772, 0x20666d, 0x76606a,
+               0x806773, 0xc02243, 0x287a50, 0x906000, 0x3269a6, 0x964987, 0x25787d, 0x51434b],
+    },
 ]
 
 /// Builds a `ui.terminal.Theme` from a packed palette entry in `BT_THEME_PALETTES`.
@@ -365,7 +381,7 @@ priv fn bt_theme_is_dark(name: str) -> Option<bool> {
     .Some(BT_THEME_IS_DARK[idx])
 }
 
-/// Looks up one of the 42 built-in themes by ASCII-trimmed, ASCII case-insensitive name.
+/// Looks up one of the 44 built-in themes by ASCII-trimmed, ASCII case-insensitive name.
 priv fn bt_theme_by_name(name: str) -> Option<ui.terminal.Theme> {
     let .Some(idx) = bt_theme_index(name) else { return .None }
     if idx == 0 { return .Some(ui.terminal.Theme.dark()) }
@@ -378,12 +394,12 @@ priv fn bt_theme_by_name(name: str) -> Option<ui.terminal.Theme> {
 /// Resolves a theme spec for `kind`.
 /// Accepts a single built-in theme name or comma-separated `light:<name>` / `dark:<name>` entries
 /// (ASCII case-insensitive, last matching entry wins). Empty specs, missing sides, and unknown
-/// names fall back to `ui.terminal.Theme.for_kind(kind)`.
+/// names fall back to the signature Cell theme for that appearance.
 priv fn bt_resolve_theme(spec: str, kind: ui.terminal.ThemeKind) -> ui.terminal.Theme {
     let trimmed: str = spec.trim()
     let n: u64 = trimmed.len()
     if n == 0u64 {
-        return ui.terminal.Theme.for_kind(kind)
+        return bt_default_theme(kind)
     }
     let want_dark = kind is .Dark
     let has_mode: bool = false
@@ -422,10 +438,10 @@ priv fn bt_resolve_theme(spec: str, kind: ui.terminal.ThemeKind) -> ui.terminal.
     }
     if has_mode {
         if has_other {
-            return ui.terminal.Theme.for_kind(kind)
+            return bt_default_theme(kind)
         }
         let .Some(name) = picked else {
-            return ui.terminal.Theme.for_kind(kind)
+            return bt_default_theme(kind)
         }
         return bt_theme_or_default(name, kind)
     }
@@ -435,6 +451,12 @@ priv fn bt_resolve_theme(spec: str, kind: ui.terminal.ThemeKind) -> ui.terminal.
 priv fn bt_theme_or_default(name: str, kind: ui.terminal.ThemeKind) -> ui.terminal.Theme {
     match bt_theme_by_name(name) {
         .Some(theme) => theme,
-        .None => ui.terminal.Theme.for_kind(kind),
+        .None => bt_default_theme(kind),
     }
+}
+
+/// Cell's own palette for the requested appearance; the catalog is the single source of colours.
+priv fn bt_default_theme(kind: ui.terminal.ThemeKind) -> ui.terminal.Theme {
+    let index: u64 = if kind is .Dark { 42u64 } else { 43u64 }
+    bt_make_theme(BT_THEME_PALETTES[index - 2u64])
 }

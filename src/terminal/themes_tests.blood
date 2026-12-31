@@ -15,7 +15,7 @@ priv fn btt_must_theme(name: str) -> ui.terminal.Theme {
 }
 
 test "every built-in theme name resolves across case and ASCII padding with valid bounds" {
-    assert BT_THEME_NAMES.len() == 42u64
+    assert BT_THEME_NAMES.len() == 44u64
     let i: u64 = 0u64
     while i < BT_THEME_NAMES.len() {
         let name: str = BT_THEME_NAMES[i].clone()
@@ -116,8 +116,8 @@ test "bt_resolve_theme handles light/dark specs, ordering, overrides, and fallba
     let mocha: ui.terminal.Theme = btt_must_theme("Catppuccin Mocha")
     let nord: ui.terminal.Theme = btt_must_theme("Nord")
     let gruvbox_light: ui.terminal.Theme = btt_must_theme("Gruvbox Light")
-    let def_dark: ui.terminal.Theme = ui.terminal.Theme.for_kind(dark_kind)
-    let def_light: ui.terminal.Theme = ui.terminal.Theme.for_kind(light_kind)
+    let def_dark: ui.terminal.Theme = btt_must_theme("Cell Dark")
+    let def_light: ui.terminal.Theme = btt_must_theme("Cell Light")
 
     // Standard paired spec.
     let pair: str = "light:Catppuccin Latte,dark:Catppuccin Mocha"
@@ -170,4 +170,54 @@ test "bt_hex unpacks 24-bit RGB values" {
     assert bt_hex(0x000000u32) == btt_rgb(0u8, 0u8, 0u8)
     assert bt_hex(0x1a2b3cu32) == btt_rgb(0x1Au8, 0x2Bu8, 0x3Cu8)
     assert bt_hex(0xffffffu32) == btt_rgb(255u8, 255u8, 255u8)
+}
+
+test "Cell signature themes have independent palettes and are the default appearance pair" {
+    let dark = btt_must_theme("Cell Dark")
+    let light = btt_must_theme("Cell Light")
+    assert dark.bg == bt_hex(0x180f15)
+    assert light.bg == bt_hex(0xfff7f3)
+    assert dark.cursor == bt_hex(0xff7181)
+    assert light.cursor == bt_hex(0xaa2342)
+    assert bt_theme_is_dark("Cell Dark") == .Some(true)
+    assert bt_theme_is_dark("Cell Light") == .Some(false)
+    assert bt_default_theme(.Dark) == dark
+    assert bt_default_theme(.Light) == light
+    assert bt_resolve_theme(cfg_default().theme, .Dark) == dark
+    assert bt_resolve_theme("dark:Cell Dark,light:Cell Light", .Light) == light
+    let (chosen, _, is_dark) = bt_resolve_active_theme(cfg_default(), .None)
+    assert chosen == dark && is_dark
+    let (overridden, _, light_is_dark) = bt_resolve_active_theme(cfg_default(), .Some(.Light))
+    assert overridden == light && !light_is_dark
+}
+
+/// Relative sRGB luminance: check the actual foreground/background colour pairs,
+/// not just their apparent brightness difference.
+priv fn btt_linear_channel(channel: u8) -> f64 {
+    let c = channel.to_f64() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+priv fn btt_luminance(c: vt.Rgb) -> f64 {
+    0.2126 * btt_linear_channel(c.r) + 0.7152 * btt_linear_channel(c.g) + 0.0722 * btt_linear_channel(c.b)
+}
+
+priv fn btt_contrast(fg: vt.Rgb, bg: vt.Rgb) -> f64 {
+    let a = btt_luminance(fg) + 0.05
+    let b = btt_luminance(bg) + 0.05
+    if a > b { a / b } else { b / a }
+}
+
+test "Cell signature palettes keep text and every ANSI foreground readable on their default surfaces" {
+    for name in ["Cell Dark", "Cell Light"] {
+        let theme = btt_must_theme(name)
+        assert btt_contrast(theme.fg, theme.bg) >= 7.0
+        assert btt_contrast(theme.cursor, theme.cursor_text) >= 4.5
+        assert btt_contrast(theme.link_color, theme.bg) >= 4.5
+        assert btt_contrast(theme.fg, theme.match_bg) >= 4.5
+        assert btt_contrast(theme.fg, theme.active_match_bg) >= 4.5
+        for slot in 0u64..16u64 {
+            assert btt_contrast(theme.ansi[slot], theme.bg) >= 4.5
+        }
+    }
 }

@@ -4,7 +4,7 @@ namespace bterm
 
 test "cfg_default sets expected field defaults" {
     let cfg: BtConfig = cfg_default()
-    assert cfg.theme == "Blood Dark"
+    assert cfg.theme == "Cell Dark"
     assert cfg.font_family == ""
     assert cfg.font_size == 13.0
     assert cfg.line_height == 1.0

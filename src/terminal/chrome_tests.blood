@@ -886,7 +886,7 @@ test "sheets and chips stay near-opaque without backdrop blur and lower fill alp
 }
 
 test "palette window fits the selected row and its section headers for every selection and list height" {
-    let sections: [(str, u64); 4] = [("Tabs", 6), ("Panes", 13), ("Window", 1), ("Theme", 42)]
+    let sections: [(str, u64); 4] = [("Tabs", 6), ("Panes", 13), ("Window", 1), ("Theme", 44)]
     let entries = Vec.new<BtPaletteEntry>()
     let filtered = Vec.new<u64>()
     for s in 0u64..sections.len() {
@@ -1186,13 +1186,13 @@ test "only an open dark sheet draws glass, and it draws one surface" {
     }
 }
 
-test "the theme list holds every built-in theme once, Blood first then sorted by name" {
+test "the theme list holds every built-in theme once, Cell first then sorted by name" {
     assert THEME_DISPLAY_ORDER.len() == BT_THEME_NAMES.len()
-    assert THEME_DISPLAY_ORDER[0] == 0
-    assert THEME_DISPLAY_ORDER[1] == 1
-    assert BT_THEME_IS_DARK[0]
-    assert !BT_THEME_IS_DARK[1]
-    let listed: [bool; 42] = [false; 42]
+    assert THEME_DISPLAY_ORDER[0] == 42
+    assert THEME_DISPLAY_ORDER[1] == 43
+    assert BT_THEME_IS_DARK[42]
+    assert !BT_THEME_IS_DARK[43]
+    let listed: [bool; 44] = [false; 44]
     for index in THEME_DISPLAY_ORDER {
         assert !listed[index]
         listed[index] = true
@@ -1218,7 +1218,7 @@ test "hovering a theme previews it without applying it, and clicking applies it"
     assert node_text_equals(scene, caption_id.child("name"), "Blood Dark")
     assert node_text_equals(scene, caption_id.child("status"), "Current")
 
-    let index = THEME_DISPLAY_ORDER[5]
+    let index = THEME_DISPLAY_ORDER[0]
     assert BT_THEME_IS_DARK[index]
     let list_id = content_id.child("theme_col").child("themes").child("list")
     let .Some(row) = scene.rect_of(list_id.index(index)) else { assert false; return }

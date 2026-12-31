@@ -1573,6 +1573,7 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
     let pending_show: bool = !is_headless && (platform is ui.terminal.HostPlatform.MacOs)
     let initial_size: vt.GridSize = metrics.grid_for(win_w, dm_pane_height(win_h, top_inset))
     let pane: ui.terminal.PaneState = ui.terminal.PaneState.new(initial_size.rows, initial_size.cols, parsed.theme)
+    pane.set_custom_theme(move bt_default_theme(parsed.theme), parsed.theme)
     pane.set_metrics(metrics, dm_FONT_SIZE_PT)
     pane.bold_face = bold_face
     pane.italic_face = italic_face
@@ -2179,7 +2180,7 @@ priv fn bt_resolve_active_theme(
     match theme_override {
         .Some(kind) => {
             let is_dark: bool = kind is ui.terminal.ThemeKind.Dark
-            (ui.terminal.Theme.for_kind(kind), kind, is_dark)
+            (bt_default_theme(kind), kind, is_dark)
         }
         .None => {
             let resolved: ui.terminal.Theme = bt_resolve_theme(cfg.theme, ui.terminal.ThemeKind.Dark)
