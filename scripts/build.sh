@@ -37,7 +37,7 @@ for size in 16 32 128 256 512; do
   double=$((size*2))
   sips -z "$double" "$double" dist/icon.png --out "dist/Cell.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
-"$usr_python" scripts/icon.py
+/usr/bin/iconutil -c icns -o dist/Cell.app/Contents/Resources/Cell.icns dist/Cell.iconset
 codesign --force --sign - --identifier com.syncedco.cell dist/Cell.app
 codesign --verify --deep --strict dist/Cell.app
 echo "Built dist/Cell.app. Quit the installed copy before manually replacing it."
