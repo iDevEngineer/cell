@@ -1,0 +1,175 @@
+/// Shared, one-time settings migration. Third-party files are read only after
+/// explicit selection; the parsed proposal is frozen until the user confirms.
+namespace bterm
+
+@derive(Copy, Eq, Show)
+priv enum BtImportSource { Alacritty, WezTerm }
+
+priv fn import_label(source: BtImportSource) -> str {
+    match source { .Alacritty => "Alacritty", .WezTerm => "WezTerm" }
+}
+
+priv struct BtImportPreview {
+    source_path: str,
+    source: BtImportSource,
+    cfg: BtConfig,
+    warnings: Vec<str>,
+    base: BtConfig,
+    stamp: BtFileStamp,
+    raw: str,
+    path: str,
+}
+
+priv fn cio_find_import(source: BtImportSource) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let rel = match source { .Alacritty => "alacritty/alacritty.toml", .WezTerm => "wezterm/wezterm.lua" }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(xdg) {
+        let p = cio_join_rel(xdg, rel, '/')
+        if cio_path_exists(p) { return .Some(p) }
+        if source is .Alacritty {
+            let flat = cio_join_rel(xdg, "alacritty.toml", '/')
+            if cio_path_exists(flat) { return .Some(flat) }
+        }
+    }
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+        if source is .WezTerm {
+            let p = cio_join_rel(home, ".wezterm.lua", '/')
+            if cio_path_exists(p) { return .Some(p) }
+        }
+        let p = cio_join_rel(home, std.text.concat(".config/", rel), '/')
+        if cio_path_exists(p) { return .Some(p) }
+        if source is .Alacritty {
+            let p = cio_join_rel(home, ".alacritty.toml", '/')
+            if cio_path_exists(p) { return .Some(p) }
+        }
+    }
+    .None
+}
+
+priv fn cio_prepare_import(source: BtImportSource, source_path: str, store: BtConfigStore, cfg: BtConfig) -> Result<BtImportPreview, str> needs { std.sys.Fs } {
+    if store.path.is_empty() || store.status is .Error(_) {
+        return .Err("Fix or select a valid Cell config before importing")
+    }
+    if cfg.keys.len() > 256u64 { return .Err("Too many existing shortcut overrides for a safe preview") }
+    let raw = match cio_read_text_bounded(source_path, "Cannot read import configuration: ") {
+        .Ok(text) => text,
+        .TransientErr(msg) | .PermanentErr(msg) => return .Err(msg),
+    }
+    let parsed = match source {
+        .Alacritty => cfg_import_alacritty(raw, cfg_clone(cfg)),
+        .WezTerm => cfg_import_wezterm(raw, cfg_clone(cfg)),
+    }
+    let imported = match move parsed {
+        .Ok(load) => load,
+        .Err(msg) => return .Err(msg.clone()),
+    }
+    let BtConfigLoad { config, warnings } = move imported
+    if config.keys.len() > 384u64 { return .Err("Too many imported shortcut overrides for a safe preview") }
+    .Ok(BtImportPreview {
+        source_path: source_path.clone(), source, cfg: move config, warnings: move warnings,
+        base: cfg_clone(cfg), stamp: store.stamp, raw: store.raw.clone(), path: store.path.clone(),
+    })
+}
+
+/// Only show changed canonical Cell fields, not the content of the source
+/// file. Preserve the actual parsed proposal separately from this display.
+priv fn import_preview_detail(p: BtImportPreview) -> str {
+    let old_lines = std.text.lines(cfg_render_toml(p.base))
+    let new_lines = std.text.lines(cfg_render_toml(p.cfg))
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("Review changes from ")
+    out.push_str(import_label(p.source))
+    out.push_str(". Existing Cell settings not explicitly imported will stay unchanged.\n\n")
+    let count: u64 = 0u64
+    for line in new_lines.view_of() {
+        let found = false
+        for old in old_lines.view_of() {
+            if old == line { found = true; break }
+        }
+        if !found && !line.trim().is_empty() {
+            count += 1u64
+            if count <= 160u64 {
+                out.push_str(ch_sanitize_title_bounded(line, 200u64))
+                out.push_str("\n")
+            }
+        }
+    }
+    if count > 160u64 {
+        out.push_str("Additional changed fields: ")
+        out.push_u64(count - 160u64)
+        out.push_str("\n")
+    }
+    if p.warnings.len() > 0u64 {
+        out.push_str("\nUnsupported or adjusted settings: ")
+        out.push_u64(p.warnings.len())
+        out.push_str("\n")
+        let n = if p.warnings.len() < 8u64 { p.warnings.len() } else { 8u64 }
+        for i in 0u64..n {
+            out.push_str(ch_sanitize_title_bounded(p.warnings[i], 160u64))
+            out.push_str("\n")
+        }
+    }
+    out.push_str("\nApply writes Cell's TOML config and keeps a numbered backup if one exists. The source config is never changed.")
+    out.into_str_lossy()
+}
+
+/// Use a new, numbered sibling backup, never overwrite an old backup.
+priv fn cio_import_backup_path(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    for i in 1u64..1001u64 {
+        let candidate = "${path}.import-${i}.bak"
+        match cio_lstat_checked(candidate, "Cannot inspect import backup: ") {
+            .Ok(.None) => return .Ok(candidate),
+            .Ok(.Some(_)) => {},
+            .Err(msg) => return .Err(msg.clone()),
+        }
+    }
+    .Err("Too many import backups; move old backups before importing again")
+}
+
+/// Refuse stale proposals if another settings window or external edit has
+/// changed Cell's configuration. Never re-read the source to apply settings.
+priv fn cio_apply_import(mut store: BtConfigStore, cfg: BtConfig, move p: BtImportPreview) -> Result<BtConfig, str> needs { std.sys.Fs } {
+    if store.path != p.path || store.stamp != p.stamp || store.raw != p.raw || cfg != p.base || store.status is .Error(_) {
+        return .Err("Cell settings changed after preview; open import again")
+    }
+    match cio_stat_checked(store.path) {
+        .Missing => if p.stamp.exists { return .Err("Cell config changed on disk; reload before importing") },
+        .Present(stamp) => {
+            if stamp != p.stamp { return .Err("Cell config changed on disk; reload before importing") }
+            match cio_read_text_bounded(store.path, "Cannot verify existing Cell config: ") {
+                .Ok(raw) => if raw != p.raw { return .Err("Cell config changed on disk; reload before importing") },
+                .TransientErr(msg) | .PermanentErr(msg) => return .Err(msg),
+            }
+        },
+        .Err(msg) => return .Err(msg.clone()),
+    }
+    // The target may be a dotfile symlink. Refuse a destination which
+    // aliases the import source, even when the source itself is a symlink.
+    let target = match cio_inspect_write_target(store.path, .Some(p.source_path.clone())) {
+        .Ok(path) => path,
+        .Err(msg) => return .Err(msg.clone()),
+    }
+    if cio_stat(target).exists && cio_stat(target) == cio_stat(p.source_path) {
+        return .Err("Cell config aliases the import source; refusing to write")
+    }
+    if p.stamp.exists {
+        let bak = match cio_import_backup_path(store.path) {
+            .Ok(path) => path,
+            .Err(msg) => return .Err(msg.clone()),
+        }
+        match cio_inspect_write_target(store.path, .Some(bak.clone())) {
+            .Ok(_) => {},
+            .Err(msg) => return .Err(msg.clone()),
+        }
+        match cio_backup_file(target, bak) {
+            .Ok(()) => {},
+            .Err(msg) => return .Err(msg.clone()),
+        }
+    }
+    let BtImportPreview { cfg: next, warnings, .. } = move p
+    match cio_write_resolved(mut store, target, cfg_render_toml(next), .Loaded) {
+        .Ok(()) => {},
+        .Err(msg) => return .Err(msg.clone()),
+    }
+    store.warnings = move warnings
+    .Ok(move next)
+}

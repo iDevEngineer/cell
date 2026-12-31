@@ -405,6 +405,8 @@ test "chrome bar buttons expose accessible labels and long paths/errors keep tra
                 assert count_button_label(sn, sb, "Reload Config") == 1
                 assert count_button_label(sn, sb, "Reveal Config") == 1
                 assert count_button_label(sn, sb, "Import Ghostty") == 1
+                assert count_button_label(sn, sb, "Import Alacritty") == 1
+                assert count_button_label(sn, sb, "Import WezTerm") == 1
             }
         }
     }
