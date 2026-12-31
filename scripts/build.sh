@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Pinned official upstream release. Keep compiler and source local to this checkout.
+/usr/bin/python3 scripts/check-version.py
 mkdir -p .toolchain dist
 fetch() {
   local url="$1" path="$2" sha="$3"
