@@ -2068,6 +2068,7 @@ priv struct BtWin {
     priv last_cursor: ui.PointerCursor = .Default,
     glass_synced: bool = false,
     last_glass: bool = false,
+    last_transparent: bool = false,
     last_light_chrome: bool = false,
     chrome_theme_synced: bool = false,
     last_chrome_dark: bool = true,
@@ -2959,36 +2960,32 @@ priv fn bt_sync_config_meta(mut app: BtApp) {
     }
 }
 
-priv fn bt_apply_glass(mut win: BtWin, cfg: BtConfig, is_dark: bool, theme: ui.terminal.Theme) needs { ui.WindowHost } {
-    if win.glass_synced && win.last_glass == cfg.glass && win.last_light_chrome == !is_dark {
+/// Select the native backing separately from the background alpha. Blur is optional,
+/// and the opaque setting always restores the window's opaque backing.
+priv fn bt_backdrop_knobs(cfg: BtConfig, is_dark: bool, is_quick: bool) -> ui.GlassKnobs {
+    if bt_effective_bg_alpha(cfg) >= 1.0 { return ui.GlassKnobs.off() }
+    ui.GlassKnobs {
+        glass_opacity: if cfg.glass { 1.0 } else { 0.0 },
+        frost_opacity: 0.0, tint_alpha: 0.0,
+        corner_radius: if is_quick { 14.0 } else { 0.0 },
+        tint_rgb: 0u32,
+        style: .Transparent,
+        appearance: if is_dark { .Dark } else { .Light },
+    }
+}
+
+priv fn bt_apply_glass(mut win: BtWin, cfg: BtConfig, is_dark: bool) needs { ui.WindowHost } {
+    let transparent = bt_effective_bg_alpha(cfg) < 1.0
+    if win.glass_synced && win.last_glass == cfg.glass && win.last_transparent == transparent && win.last_light_chrome == !is_dark {
         return
     }
-    win.glass_synced = true
-    win.last_glass = cfg.glass
-    win.last_light_chrome = !is_dark
-    if !win.sh.has_cap(ui.CAP_GLASS) {
-        return
-    }
-    if cfg.glass {
-        let appearance: ui.GlassAppearance = if is_dark {
-            ui.GlassAppearance.Dark
-        } else {
-            ui.GlassAppearance.Light
-        }
-        let radius: f32 = if win.model.is_quick { 14.0 } else { 0.0 }
-        let tint_rgb: u32 = (theme.bg.r.to_u32() << 16) | (theme.bg.g.to_u32() << 8) | theme.bg.b.to_u32()
-        let knobs: ui.GlassKnobs = ui.GlassKnobs {
-            glass_opacity: 1.0,
-            frost_opacity: 0.0,
-            tint_alpha: 0.0,
-            corner_radius: radius,
-            tint_rgb,
-            style: ui.GlassStyle.Regular,
-            appearance,
-        }
-        let _ = win.sh.set_glass(knobs)
-    } else {
-        let _ = win.sh.set_glass(ui.GlassKnobs.off())
+    if !win.sh.has_cap(ui.CAP_GLASS) { return }
+    let knobs = bt_backdrop_knobs(cfg, is_dark, win.model.is_quick)
+    if win.sh.set_glass(knobs) {
+        win.glass_synced = true
+        win.last_glass = cfg.glass
+        win.last_transparent = transparent
+        win.last_light_chrome = !is_dark
     }
 }
 
@@ -3054,7 +3051,7 @@ priv fn bt_apply_config_to_win(
         win.last_chrome_dark = is_dark
         let _ = win.sh.set_theme(bt_ui_theme_for(is_dark))
     }
-    bt_apply_glass(mut win, cfg, is_dark, theme)
+    bt_apply_glass(mut win, cfg, is_dark)
     let reg_face: u8 = win.reg_face
     let bold_face: u8 = win.bold_face
     let italic_face: u8 = win.italic_face
@@ -3597,7 +3594,7 @@ priv fn bt_open_window_result(
         }
         if !other && app.sr_last_geometry is .Some(g) { sr_apply_geometry(mut win, g) }
     }
-    bt_apply_glass(mut win, app.cfg, is_dark, theme)
+    bt_apply_glass(mut win, app.cfg, is_dark)
     let pane_h: f32 = std.f32.max(1.0, win.model.win_h - bt_chrome_bar_height(win.model))
     let initial_size: vt.GridSize = metrics.grid_for(win.model.win_w, pane_h)
     app.wins.push(move win)
