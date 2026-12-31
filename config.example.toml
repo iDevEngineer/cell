@@ -1,0 +1,36 @@
+# Cell starter configuration for macOS.
+# Copy selected settings into ~/.config/cell/config.toml, then Cmd+Shift+, to reload.
+# This is an example, not a migration of your Ghostty configuration.
+# Unspecified settings use Cell defaults; Settings also edits the same TOML file.
+
+# Appearance
+theme = "Cell Dark"                  # Or "Cell Light"
+font_family = "Synced Sans"          # Bundled fixed-width derivative for the grid
+font_size = 16.0
+# font_features = ["calt", "liga"]   # Optional; depends on installed font support
+cursor_blink = false
+cursor_width = 2.0                    # Logical points; block shape is controlled by terminal apps
+padding_x = 10.0
+padding_y = 8.0
+background_opacity = 0.75             # 0.10 to 1.00; text stays fully opaque
+glass = true                          # Optional blur behind the transparent window
+unfocused_split_opacity = 0.92
+
+# Behaviour
+shell_integration = true              # Detects the shell; emits prompt and directory markers
+scrollback_lines = 25000              # Lines, not Ghostty's byte-based limit; new panes
+copy_on_select = false                # Avoid overwriting clipboard whenever you select text
+confirm_close = true                 # Protect running normal shell sessions
+clipboard_write = "ask"              # OSC clipboard writes; safe-paste protection is separate
+headless_agent_sessions = true
+
+# macOS
+# option_as_alt = "both"             # Optional: changes Option-key behaviour in the terminal
+# quick_terminal_hotkey = "ctrl+grave" # Optional: register a global shortcut; avoid other apps' hotkeys
+
+# Only override bindings that differ from Cell's built-ins.
+[keys]
+"cmd+shift+left" = "previous_tab"
+"cmd+shift+right" = "next_tab"
+# Split, close, navigation, resize, equalise, font size, clear, reload and
+# command palette already have built-in shortcuts. Do not duplicate them.

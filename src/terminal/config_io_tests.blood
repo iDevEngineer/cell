@@ -1021,3 +1021,33 @@ test "cio_is_dir_requiring_path recognizes Windows directory forms" {
     assert !cio_is_dir_requiring_path(.Windows, "C:\\foo\\config.toml")
     assert !cio_is_dir_requiring_path(.Posix, "config.toml")
 }
+
+test "the checked-in Cell configuration example parses and resolves its real shortcut overrides" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let example = std.sys.Fs.read_text("../../config.example.toml")?
+        let .Ok(load) = cfg_parse_toml(example) else { assert false; return }
+        assert load.warnings.is_empty()
+        let cfg = load.config
+        assert cfg.theme == "Cell Dark" && bt_theme_by_name(cfg.theme) is .Some(_)
+        assert cfg.font_family == "Synced Sans" && cfg.font_size == 16.0
+        assert cfg.padding_x == 10.0 && cfg.padding_y == 8.0
+        assert cfg.background_opacity == 0.75 && cfg.glass
+        assert cfg.unfocused_split_opacity == 0.92
+        assert !cfg.cursor_blink && cfg.cursor_width == 2.0
+        assert cfg.scrollback_lines == 25000u64 && cfg.shell_integration
+        assert cfg.confirm_close && !cfg.copy_on_select && cfg.clipboard_write == .Ask
+        assert cfg.headless_agent_sessions && cfg.quick_terminal_hotkey.is_empty()
+        assert cfg.keys.len() == 2u64
+        let km = km_build(.MacOs, cfg.keys.view_of())
+        for binding in cfg.keys {
+            let .Some(chord) = km_parse_chord(binding.chord, .MacOs) else { assert false; return }
+            let payloads = Vec.new<str>()
+            let .Some(action) = km_parse_action(binding.action, mut payloads) else { assert false; return }
+            let found = false
+            for resolved in km.bindings {
+                if resolved.chord == chord && resolved.action == action { found = true }
+            }
+            assert found
+        }
+    }
+}
