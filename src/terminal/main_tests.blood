@@ -2149,3 +2149,55 @@ test "quick terminal anchors to requested edges and scales to each display work 
         assert rect.x >= tiny.x && rect.y >= tiny.y && rect.right() <= tiny.right() && rect.bottom() <= tiny.bottom()
     }
 }
+
+test "balanced padding centers actual cell grid without changing PTY dimensions or hit mapping" {
+    let pane = ui.terminal.PaneState.new(24u64, 80u64, .Dark)
+    let metrics = ui.terminal.CellMetrics { cell_w: 10.0, cell_h: 20.0, ascent: 15.0, descent: 5.0, pad_x: 8.0, pad_y: 6.0 }
+    pane.set_metrics(metrics, 13.0)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let w: f32 = 822.0
+    let h: f32 = 502.0
+    pane.handle_input(.Resize { width_pt: w, height_pt: h }, 1u64, mut actions)
+    assert pane.display_metrics() == metrics
+    pane.padding_balance = true
+    let display = pane.display_metrics()
+    assert display.pad_x == 11.0 && display.pad_y == 11.0
+    assert pane.metrics == metrics
+    assert metrics.grid_for(w, h) == pane.term.size()
+    let (col, row) = display.hit_cell(19.0, 28.0, pane.term.size())
+    assert col == 0u64 && row == 0u64
+    let (col2, row2) = display.hit_cell(22.0, 32.0, pane.term.size())
+    assert col2 == 1u64 && row2 == 1u64
+    // The old grid stays left/top anchored during a multi-cell pending resize.
+    pane.handle_input(.Resize { width_pt: w + 40.0, height_pt: h + 60.0 }, 2u64, mut actions)
+    assert pane.display_metrics() == metrics
+}
+
+test "typing hides pointer only over a focused terminal and motion or blur restores it" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0u64].model.cfg.mouse_hide_while_typing = true
+        let pid = app.wins[0u64].model.panes[0u64].id
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_MOVE, 0u32, 1600i32, 3200i32), "", mux, 1u64)
+        assert bt_typing_pointer_eligible(app.wins[0u64])
+        bt_forward_ev_to_pane(mut app, 1u64, pid, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, 65i32), 100.0, 200.0, "", mux, 2u64)
+        assert bt_desired_cursor(app.wins[0u64]) == .Hidden
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_MOVE, 0u32, 1601i32, 3200i32), "", mux, 3u64)
+        assert bt_desired_cursor(app.wins[0u64]) != .Hidden
+        app.wins[0u64].pointer_hidden_while_typing = true
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_BLUR, 0u32, 0i32, 0i32), "", mux, 4u64)
+        assert !app.wins[0u64].pointer_hidden_while_typing
+        assert bt_desired_cursor(app.wins[0u64]) != .Hidden
+        app.wins[0u64].model.is_focused = true
+        app.wins[0u64].model.settings_focused = true
+        app.wins[0u64].model.settings = .Some(BtSettingsPane { tab: .Typography })
+        bt_forward_ev_to_pane(mut app, 1u64, pid, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, 65i32), 100.0, 200.0, "", mux, 5u64)
+        assert !app.wins[0u64].pointer_hidden_while_typing
+        assert bt_desired_cursor(app.wins[0u64]) != .Hidden
+    }
+    }
+}

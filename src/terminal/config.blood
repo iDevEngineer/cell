@@ -53,6 +53,8 @@ priv struct BtConfig {
     priv cell_width: f32 = 1.0,
     priv font_features: Vec<str> = [],
     priv padding_x: f32 = 8.0,
+    priv padding_balance: bool = false,
+    priv mouse_hide_while_typing: bool = false,
     priv padding_y: f32 = 6.0,
     priv background_opacity: f32 = 1.0,
     priv glass: bool = false,
@@ -241,6 +243,8 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
             },
             _ => warnings.push("invalid value for font_features: expected array of strings"),
         },
+        "padding_balance" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) { cfg.padding_balance = v },
+        "mouse_hide_while_typing" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) { cfg.mouse_hide_while_typing = v },
         "padding_x" => if cfg_parse_toml_f32(val, key, 0.0, 64.0, mut warnings) is .Some(v) {
             cfg.padding_x = v
         },
@@ -623,6 +627,8 @@ priv fn cfg_apply_ghostty_entry(
             "unfocused-split-opacity" => cfg.unfocused_split_opacity = def.unfocused_split_opacity,
             "background-opacity" => cfg.background_opacity = def.background_opacity,
             "window-padding-x" => cfg.padding_x = def.padding_x,
+            "window-padding-balance" => cfg.padding_balance = def.padding_balance,
+            "mouse-hide-while-typing" => cfg.mouse_hide_while_typing = def.mouse_hide_while_typing,
             "window-padding-y" => cfg.padding_y = def.padding_y,
             "scrollback-limit" => cfg.scrollback_lines = def.scrollback_lines,
             "shell-integration" => cfg.shell_integration = def.shell_integration,
@@ -658,6 +664,14 @@ priv fn cfg_apply_ghostty_entry(
         },
         "background-opacity" => if cfg_parse_ghostty_f32(val, key, 0.1, 1.0, mut warnings) is .Some(v) {
             cfg.background_opacity = v
+        },
+        "window-padding-balance" => match cfg_parse_bool_str(val) {
+            .Some(b) => cfg.padding_balance = b,
+            .None => warnings.push("invalid Ghostty value for window-padding-balance: expected true or false"),
+        },
+        "mouse-hide-while-typing" => match cfg_parse_bool_str(val) {
+            .Some(b) => cfg.mouse_hide_while_typing = b,
+            .None => warnings.push("invalid Ghostty value for mouse-hide-while-typing: expected true or false"),
         },
         "window-padding-x" => if cfg_parse_ghostty_f32(val, key, 0.0, 64.0, mut warnings) is .Some(v) {
             cfg.padding_x = v
@@ -958,6 +972,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         cell_width,
         font_features,
         padding_x,
+        padding_balance,
+        mouse_hide_while_typing,
         padding_y,
         background_opacity,
         glass,
@@ -989,6 +1005,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         cell_width: d_cell_width,
         font_features: d_font_features,
         padding_x: d_padding_x,
+        padding_balance: d_padding_balance,
+        mouse_hide_while_typing: d_mouse_hide_while_typing,
         padding_y: d_padding_y,
         background_opacity: d_background_opacity,
         glass: d_glass,
@@ -1030,6 +1048,12 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || font_features != d_font_features {
         cfg_push_font_features(mut out, font_features.view_of())
+    }
+    if include_defaults || padding_balance != d_padding_balance {
+        cfg_push_kv_bool(mut out, "padding_balance", padding_balance)
+    }
+    if include_defaults || mouse_hide_while_typing != d_mouse_hide_while_typing {
+        cfg_push_kv_bool(mut out, "mouse_hide_while_typing", mouse_hide_while_typing)
     }
     if include_defaults || !cfg_f32_eq(padding_x, d_padding_x) {
         cfg_push_kv_f32(mut out, "padding_x", padding_x)

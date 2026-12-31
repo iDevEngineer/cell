@@ -2071,6 +2071,7 @@ priv struct BtWin {
     last_ime: DmCursorIme,
     ime_has_state: bool = false,
     priv last_cursor: ui.PointerCursor = .Default,
+    priv pointer_hidden_while_typing: bool = false,
     glass_synced: bool = false,
     last_glass: bool = false,
     last_transparent: bool = false,
@@ -2834,7 +2835,8 @@ priv fn bt_reset_win_capture(mut win: BtWin) needs { ui.WindowHost } {
     win.pane_buttons_down = 0u8
     win.pane_capture_id = .None
     win.last_ptr_in_bar = false
-    if win.last_cursor == .ResizeEW || win.last_cursor == .ResizeNS {
+    win.pointer_hidden_while_typing = false
+    if win.last_cursor == .ResizeEW || win.last_cursor == .ResizeNS || win.last_cursor == .Hidden {
         if win.sh.set_cursor(.Default) {
             win.last_cursor = .Default
         }
@@ -3009,6 +3011,7 @@ priv fn bt_apply_pane_config(
 ) {
     pane.state.set_custom_theme(move bt_clone_theme(theme), theme_kind)
     pane.state.bg_alpha = bt_effective_bg_alpha(cfg)
+    pane.state.padding_balance = cfg.padding_balance
     pane.state.cursor_blink_enabled = cfg.cursor_blink
     pane.state.cursor_width_pt = cfg.cursor_width
     pane.state.set_default_cursor_shape(cfg.cursor_shape)
@@ -3384,6 +3387,7 @@ priv fn bt_spawn_pane(
     state.set_metrics(metrics, font_size)
     state.set_custom_theme(move theme, theme_kind)
     state.bg_alpha = bt_effective_bg_alpha(app.cfg)
+    state.padding_balance = app.cfg.padding_balance
     state.cursor_blink_enabled = app.cfg.cursor_blink
     state.cursor_width_pt = app.cfg.cursor_width
     state.set_default_cursor_shape(app.cfg.cursor_shape)
@@ -3661,6 +3665,7 @@ priv fn bt_close_window_force(
         app.hotkey_win_id = 0u64
         app.hotkey_raw = ""
     }
+    bt_reset_win_capture(mut app.wins[wi])
     bt_sync_mux_hosts(app, mux, win_id)
     let removed_mux: Vec<u64> = Vec.new<u64>()
     match app.wins.try_remove(wi) {
@@ -5128,6 +5133,18 @@ priv fn bt_handle_msg(
                 bt_apply_config_all(mut app, mux, now_ns, true)
             }
         }
+        .TogglePaddingBalance => {
+            app.cfg.padding_balance = !app.cfg.padding_balance
+            let raw: str = if app.cfg.padding_balance { "true" } else { "false" }
+            bt_persist_field(mut app, win_id, "padding_balance", raw, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleMouseHideWhileTyping => {
+            app.cfg.mouse_hide_while_typing = !app.cfg.mouse_hide_while_typing
+            let raw: str = if app.cfg.mouse_hide_while_typing { "true" } else { "false" }
+            bt_persist_field(mut app, win_id, "mouse_hide_while_typing", raw, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
         .SetOpacity(val) => {
             let next: f32 = bt_round_2(ch_clamp_f32(val, 0.1, 1.0))
             if next != app.cfg.background_opacity {
@@ -5577,7 +5594,7 @@ priv fn bt_translate_pane_ev(
         has_selection: win.model.panes[pi].state.selection is .Some(_),
         platform,
     }
-    let metrics: ui.terminal.CellMetrics = win.model.panes[pi].state.metrics
+    let metrics: ui.terminal.CellMetrics = win.model.panes[pi].state.display_metrics()
     let term_size: vt.GridSize = win.model.panes[pi].state.term.size()
     ui.terminal.translate_host_event(
         ev,
@@ -5615,6 +5632,10 @@ priv fn bt_forward_ev_to_pane(
         ime_text,
     )
     if inp_opt is .Some(inp) {
+        if (ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT)
+            && bt_typing_pointer_eligible(app.wins[wi]) {
+            app.wins[wi].pointer_hidden_while_typing = true
+        }
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
         app.wins[wi].model.panes[pi].state.handle_input(inp, now_ns, mut actions)
         if actions.len() > 0u64 {
@@ -5876,6 +5897,11 @@ priv fn bt_handle_host_event(
         return true
     }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+        || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_FOCUS
+        || ev.kind == ui.engine.EV_QUIT || ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.EV_HIDDEN {
+        app.wins[wi].pointer_hidden_while_typing = false
+    }
     if ev.kind == ui.EV_HIDDEN {
         app.wins[wi].pending_show = false
         app.wins[wi].visible = false
@@ -6331,7 +6357,30 @@ priv fn bt_handle_host_event(
     false
 }
 
+// This latch only applies over terminal content; AppKit cursor rects limit it to this window.
+priv fn bt_typing_pointer_eligible(win: BtWin) -> bool {
+    if !win.model.cfg.mouse_hide_while_typing || win.model.platform != .MacOs
+        || !win.model.is_focused || !win.has_ptr || win.dragging
+        || !(win.model.overlay is BtOverlay.None) || !(win.model.settings is .None)
+        || win.pane_buttons_down != 0u8 || win.chrome_buttons_down != 0u8 {
+        return false
+    }
+    let layout = ly_compute_rects(win.model.ws, bt_ws_bounds(win.model), BT_DIVIDER_PT)
+    if bt_hit_divider(layout.dividers.view_of(), win.pointer_x, win.pointer_y) is .Some(_) {
+        return false
+    }
+    if bt_hit_pane(layout.panes.view_of(), win.pointer_x, win.pointer_y) is .Some(pr) {
+        if bt_find_pane_idx(win.model.panes.view_of(), pr.pane) is .Some(pi) {
+            return !win.model.panes[pi].exited_banner && (win.model.panes[pi].state.overlay is ui.terminal.Overlay.None)
+        }
+    }
+    false
+}
+
 priv fn bt_desired_cursor(win: BtWin) -> ui.PointerCursor {
+    if win.pointer_hidden_while_typing && bt_typing_pointer_eligible(win) {
+        return .Hidden
+    }
     let want_cursor: ui.PointerCursor = .Default
     if win.settings_drag_offset is .Some(_) {
         want_cursor = .ResizeNS
@@ -6370,6 +6419,7 @@ priv fn bt_desired_cursor(win: BtWin) -> ui.PointerCursor {
 }
 
 priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.WindowHost } {
+    if win.pointer_hidden_while_typing && !bt_typing_pointer_eligible(win) { win.pointer_hidden_while_typing = false }
     let want_cursor = bt_desired_cursor(win)
     // Window.set_cursor deduplicates unchanged requests and only caches accepted ones.
     if win.sh.set_cursor(want_cursor) {
@@ -6392,8 +6442,8 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
                         let step_cw: f32 = if is_dw { cw * 2.0 } else { cw }
                         next_ime = DmImeSnap {
                             active: true,
-                            x: rect.x + win.model.panes[pi].state.metrics.pad_x + col.to_f32() * step_cw,
-                            y: rect.y + win.model.panes[pi].state.metrics.pad_y + row.to_f32() * ch,
+                            x: rect.x + win.model.panes[pi].state.display_metrics().pad_x + col.to_f32() * step_cw,
+                            y: rect.y + win.model.panes[pi].state.display_metrics().pad_y + row.to_f32() * ch,
                             w: step_cw,
                             h: ch,
                         }

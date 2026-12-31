@@ -208,6 +208,8 @@ priv enum BtMsg {
     SetThemeFilter(bool),
     ToggleGlass,
     ToggleCursorBlink,
+    TogglePaddingBalance,
+    ToggleMouseHideWhileTyping,
     StepCursorWidth(i32),
     SetCursorShape(vt.CursorShape),
     ToggleHeadlessAgentSessions,
@@ -2895,6 +2897,8 @@ priv fn draw_padding_settings(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMs
             ch_inset_divider(mut v, "before_y", pal)
             ch_settings_stepper(mut v, "pad_y", pal, "Vertical", ch_fmt_pt(m.cfg.padding_y),
                 .StepPadY(-1), .StepPadY(1))
+            ch_inset_divider(mut v, "before_balance", pal)
+            ch_settings_toggle(mut v, "pad_balance", pal, "Balance padding", m.cfg.padding_balance, .TogglePaddingBalance)
         }
     }
 }
@@ -2987,6 +2991,10 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
             ]
             ch_settings_segments(mut v, "clip_write", pal, "Clipboard writes", cw_opts,
                 "From terminal programs", seg_layout)
+            if m.platform == .MacOs {
+                ch_inset_divider(mut v, "before_hide_mouse", pal)
+                ch_settings_toggle(mut v, "hide_mouse", pal, "Hide pointer while typing", m.cfg.mouse_hide_while_typing, .ToggleMouseHideWhileTyping)
+            }
         }
     }
     v.col("agents", ui.Box.col(6.0)) { mut v =>

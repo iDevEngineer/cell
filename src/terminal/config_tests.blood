@@ -400,3 +400,18 @@ test "cursor shape config and Ghostty import use the three supported defaults" {
     let reset = cfg_import_ghostty("cursor-style = bar\ncursor-style =\n")
     assert reset.config.cursor_shape == vt.CursorShape.Block
 }
+
+test "display ergonomics config is opt-in and imports supported Ghostty settings" {
+    let defaults = cfg_default()
+    assert !defaults.padding_balance && !defaults.mouse_hide_while_typing
+    let .Ok(load) = cfg_parse_toml("padding_balance = true\nmouse_hide_while_typing = true\n") else { assert false; return }
+    assert load.config.padding_balance && load.config.mouse_hide_while_typing
+    assert load.warnings.len() == 0u64
+    let .Ok(again) = cfg_parse_toml(cfg_render_toml(cfg_clone(load.config))) else { assert false; return }
+    assert again.config.padding_balance && again.config.mouse_hide_while_typing
+    let imported = cfg_import_ghostty("window-padding-balance = true\nmouse-hide-while-typing = true\n")
+    assert imported.config.padding_balance && imported.config.mouse_hide_while_typing
+    assert imported.warnings.len() == 0u64
+    let reset = cfg_import_ghostty("window-padding-balance = true\nmouse-hide-while-typing = true\nwindow-padding-balance =\nmouse-hide-while-typing =\n")
+    assert !reset.config.padding_balance && !reset.config.mouse_hide_while_typing
+}

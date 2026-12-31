@@ -12,6 +12,8 @@ tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/vt/{screen,term
 tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{abi.blood,gpu_abi_tests.blood,mac_shell_tests.blood,mac/ui_types.h,mac/shell_mac.m}
 /usr/bin/python3 patches/window-opacity.py
 /usr/bin/python3 patches/command-finish.py
+tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{host/abi.blood,host/pointer_cursor_tests.blood,ui_host_abi.h,mac/smoke_mac.m}
+/usr/bin/python3 patches/display-ergonomics.py
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store test --engine native apps/bterm)
 # Test the real AppKit backing, not just the terminal's GPU colours.
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store test --engine native 'ui.mac_shell_tests.macOS shell syncs NSWindow appearance and keeps standard windows opaque with lazy glass/frost views')

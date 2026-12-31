@@ -173,6 +173,8 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         cell_width: cfg.cell_width,
         font_features,
         padding_x: cfg.padding_x,
+        padding_balance: cfg.padding_balance,
+        mouse_hide_while_typing: cfg.mouse_hide_while_typing,
         padding_y: cfg.padding_y,
         background_opacity: cfg.background_opacity,
         glass: cfg.glass,
