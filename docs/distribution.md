@@ -73,12 +73,44 @@ path until restarted; do not remove that code while its sessions are active.
 Future sessions use the bundled launchers. This procedure does not grant SSH
 or command approval or modify credentials.
 
-## Before a public release
+## Developer ID signing and notarisation
 
-The local archive is ad-hoc signed, not Developer ID signed or notarised.
-A Gatekeeper-ready distribution requires the appropriate Developer ID
-certificate, hardened runtime assessment, notarisation, stapling where
-applicable, clean-device launch checks and release-specific checksum.
+The local build and test archive are ad-hoc signed. A distributable release
+requires a valid **Developer ID Application** identity, a separately configured
+notarytool Keychain profile, and access to Apple's timestamp and notary services.
+The release workflow does not create certificates, export credentials, prompt
+for passwords, install or publish anything. Keep the certificate private key and
+notary credentials in Keychain, not in source control or environment variables.
+Create a profile interactively with `xcrun notarytool store-credentials PROFILE`
+only if one is not already configured.
+
+After building and passing the release regression suite:
+
+```sh
+export CELL_SIGN_IDENTITY='Developer ID Application: Your Organisation (TEAMID1234)'
+export CELL_NOTARY_PROFILE='your-keychain-profile'
+./scripts/release-macos.py preflight dist/Cell.app
+./scripts/release-macos.py sign dist/Cell.app dist/signed/Cell.app
+./scripts/release-macos.py notarise dist/signed/Cell.app dist/Cell-notarised-macos-arm64.zip
+```
+
+Preflight validates the code inventory, the existing signature, the Apple
+Silicon architecture and the selected local identity without signing or
+uploading. Signing copies the app to a fresh path, signs the nested policy
+helper first and the enclosing app last, enables the hardened runtime and
+adds a secure timestamp to both, using no extra entitlements. The signed
+copy is strictly verified and its standalone behaviour is tested.
+
+The explicit notarise stage sends a ZIP of the signed public app to Apple,
+requires an accepted submission, staples the app in a separate staging area,
+verifies with stapler, Gatekeeper (`spctl`) and `syspolicy_check` when available,
+then produces and re-extracts a final archive to validate the ticket,
+signature and standalone tests. It prints a SHA-256 checksum. The original
+built or signed app remains untouched; no incomplete archive replaces an
+existing output. Review a rejected submission using its ID and
+`xcrun notarytool log ID --keychain-profile PROFILE`. Test the finished ZIP on
+a clean supported Mac before announcing it.
+
 No signing credentials are used by the local build. Retain the upstream and
 Cell MIT notices, Unicode licence, third-party notices and separate font OFL
 attribution in every public software release.
