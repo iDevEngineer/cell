@@ -6,7 +6,7 @@
 
 *Built with Blood. Designed for developers. You stay in control.*
 
-**v0.1.2 Alpha · Apple Silicon · Blood v0.0.28**
+**v0.1.3 Alpha · Apple Silicon · Blood v0.0.28**
 
 [Releases](https://github.com/iDevEngineer/cell/releases) · [Homebrew install](#install-with-homebrew) · [Build from source](#build-and-launch) · [AI integrations](docs/integrations.md) · [Performance](docs/performance.md)
 
@@ -14,7 +14,7 @@ Cell is a native macOS terminal from Synced, built on the [Blood programming lan
 
 Instead of making developers watch every command in a terminal window, Cell lets AI agents work in the background, request permission for specific actions, and return structured results. Open the terminal when you need it, reconnect to a running agent, or review an action without interrupting your desktop.
 
-![Cell terminal with ANSI and Unicode demo content](docs/screenshots/terminal.png)
+![Cell native tabs and split panes showing a synthetic development workspace](docs/screenshots/terminal.png)
 
 ## Why Cell?
 
@@ -48,11 +48,11 @@ See [Cell configuration and migration reference](docs/configuration.md) and the 
 
 ## AI-first development
 
-The AI Command Centre is available from the sparkles button beside the new-tab control. Create or select a dedicated workspace, then choose an agent client. Cell is model-agnostic: use any installed terminal client in a normal shell, or connect a compatible MCP client to the workspace-scoped command broker. The built-in managed session launchers have a specific set of supported clients; see [client setup](docs/integrations.md).
+The AI Command Centre is available from the sparkles button beside the new-tab control. It opens as a non-modal bottom pane: drag the divider to resize it, click the visible terminal to keep working, or use the sparkles button again to close. Wide windows show workspaces and jobs side by side. Create or select a dedicated workspace, then choose an agent client. Cell is model-agnostic: use any installed terminal client in a normal shell, or connect a compatible MCP client to the workspace-scoped command broker. The built-in managed session launchers have a specific set of supported clients; see [client setup](docs/integrations.md).
 
 ![AI Command Centre with a disposable example project; no live agents are running](docs/screenshots/agent-jobs.png)
 
-Screenshots use the native demo and a synthetic workspace; the agent dashboard is offline in this static render.
+Screenshots use the native headless demo with synthetic workspaces, terminal output and example job states. No actual build, agent, remote host or approval request ran.
 
 ```mermaid
 flowchart LR
@@ -204,6 +204,8 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 ```
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure and [performance evidence](docs/performance.md) for measured comparison and profiling limitations. No unmeasured speed improvement is claimed.
+
+**v0.1.3 Alpha, build 27:** The AI Command Centre is a resizable non-modal bottom pane, so the terminal remains usable while reviewing workspaces, jobs and saved permissions. Wide windows show workspaces and job output side by side; compact windows use a single scrollable view. The headless showcase uses deterministic synthetic projects and results.
 
 **v0.1.2 Alpha, build 26:** Adds optional recurring SSH permissions for narrow read-only operation types and exact commands, scoped to the existing workspace, host registration, identity, privilege level and time limit. Permissions can be reviewed and revoked from the Command Centre; host registration, host removal, unrelated commands and local jobs still require individual approval. See [remote SSH safety](docs/remote-ssh.md#recurring-ssh-permissions).
 

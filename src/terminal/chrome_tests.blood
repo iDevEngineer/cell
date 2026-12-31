@@ -362,7 +362,7 @@ test "chrome bar buttons expose accessible labels and long paths/errors keep tra
     assert count_button_label(bnodes.view_of(), bbytes.view_of(), "New Tab") == 1
     assert count_button_label(bnodes.view_of(), bbytes.view_of(), "Command Palette") == 1
     assert count_button_label(bnodes.view_of(), bbytes.view_of(), "Open Settings") == 1
-    assert count_button_label(bnodes.view_of(), bbytes.view_of(), "AI Jobs") == 1
+    assert count_button_label(bnodes.view_of(), bbytes.view_of(), "AI Command Centre") == 1
     assert count_button_label(bnodes.view_of(), bbytes.view_of(), "Close Tab") == 1
     assert cht_has_selectable_button(bnodes.view_of(), bbytes.view_of(), "Tab 1", false)
     assert cht_has_selectable_button(bnodes.view_of(), bbytes.view_of(), "Tab 2", true)
@@ -827,7 +827,7 @@ test "command palette button shows once in a wide bar and hides below the compac
 
         let .Some(actions) = scene.rect_of(actions_id) else { assert false; return }
         assert actions.w == (if wide { 128.0 } else { 64.0 })
-        assert count_buttons(scene, "AI Jobs") == 1
+        assert count_buttons(scene, "AI Command Centre") == 1
         assert actions.x + actions.w == m.win_w - CH_BAR_PAD_PT
         let button = scene.rect_of(actions_id.child("command_palette"))
         if !wide {
@@ -1372,7 +1372,7 @@ test "appearance theme filter follows active polarity and segmented/slider contr
     let m = cht_model()
     m.win_h = 860.0
     // The expanded dock leaves the new cursor shape row and all input controls reachable.
-    m.settings_preferred_height = .Some(700.0)
+    m.dock_preferred_height = .Some(700.0)
     m.is_dark = false
     m.theme = ui.terminal.Theme.light()
     m.settings = .Some(BtSettingsPane { tab: .Appearance })
@@ -1495,16 +1495,16 @@ test "Settings host key events drive a focused opacity slider and keep Escape cl
         let bounds = bt_ws_bounds(app.wins[0].model)
         let tx = bt_pt_to_fx(bounds.x + bounds.w * 0.5)
         let ty = bt_pt_to_fx(bounds.y + bounds.h * 0.5)
-        app.wins[0].model.settings_focused = true
+        app.wins[0].model.dock_focused = true
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_DOWN, 0, tx, ty), "", mux, 1)
-        assert !app.wins[0].model.settings_focused
+        assert !app.wins[0].model.dock_focused
         assert app.wins[0].model.settings is .Some(_)
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_UP, 0, tx, ty), "", mux, 2)
         let .Some(sl) = app.wins[0].scene.rect_of(slider_id) else { assert false; return }
         let sx = bt_pt_to_fx(sl.x + sl.w * 0.5)
         let sy = bt_pt_to_fx(sl.y + sl.h * 0.5)
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_DOWN, 0, sx, sy), "", mux, 1)
-        assert app.wins[0].model.settings_focused
+        assert app.wins[0].model.dock_focused
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_UP, 0, sx, sy), "", mux, 2)
         cht_step_win(mut app.wins[0], text)
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_RIGHT, 0), "", mux, 3)
@@ -1699,7 +1699,7 @@ test "AI panel displays separate workspace launchers and selected command cancel
     let model = cht_model()
     model.win_w = 880.0
     model.win_h = 680.0
-    model.overlay = .AgentJobs
+    model.agent_dock_open = true
     model.cfg.headless_agent_sessions = false
     model.agent_panel.workspace = "demo"
     model.agent_panel.selected = "0123456789abcdef0123456789abcdef"
@@ -1739,7 +1739,7 @@ test "headless command centre distinguishes start from explicit attach" {
     let model = cht_model()
     model.win_w = 880.0
     model.win_h = 680.0
-    model.overlay = .AgentJobs
+    model.agent_dock_open = true
     model.cfg.headless_agent_sessions = true
     model.agent_panel.workspace = "demo"
     model.agent_panel.snapshot = AgentDashboard { workspaces: [AgentWorkspace { name: "demo", path: "/tmp/demo" }] }
@@ -1756,7 +1756,7 @@ test "AI panel exposes approved SSH host registry and exact command request cont
     let model = cht_model()
     model.win_w = 880.0
     model.win_h = 680.0
-    model.overlay = .AgentJobs
+    model.agent_dock_open = true
     model.agent_panel.workspace = "demo"
     model.agent_panel.snapshot = AgentDashboard {
         workspaces: [AgentWorkspace { name: "demo", path: "/tmp/demo" }],
@@ -1791,8 +1791,8 @@ test "settings dock reserves terminal space and is never a modal dialog" {
         assert (terminal.h - bounds.h).abs() < 0.1
         assert (terminal.bottom() - dock.y).abs() < 0.1
         assert (dock.bottom() - height).abs() < 0.1
-        assert bt_pointer_in_settings(m, dock.y + 1.0)
-        assert !bt_pointer_in_settings(m, terminal.y + terminal.h * 0.5)
+        assert bt_pointer_in_dock(m, dock.y + 1.0)
+        assert !bt_pointer_in_dock(m, terminal.y + terminal.h * 0.5)
         assert m.overlay is .None
         let (nodes, bytes) = pack_scene_a11y(scene)
         assert cht_count_role_label(nodes.view_of(), bytes.view_of(), .Dialog, "Settings") == 0u64
@@ -1828,7 +1828,7 @@ test "settings divider captures a drag and resizes the actual workspace within s
         app.wins[0].scene.input_with(mut app.wins[0].model, .Resize { width: app.wins[0].model.win_w, height: 800.0 }, bt_draw_window, bt_on_msg)
         app.wins[0].scene.prefer(.Instant)
         cht_step_win(mut app.wins[0], text)
-        let original = bt_settings_height(app.wins[0].model)
+        let original = bt_dock_height(app.wins[0].model)
         let root = ui.key("bt_root").child("bt_main")
         let .Some(grip) = app.wins[0].scene.rect_of(root.child("bt_settings_dock").child("dock_divider")) else { assert false; return }
         let x = bt_pt_to_fx(grip.x + grip.w * 0.5)
@@ -1836,11 +1836,11 @@ test "settings divider captures a drag and resizes the actual workspace within s
         let _ = bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_MOVE, 0, x, y), "", mux, 1)
         assert bt_desired_cursor(app.wins[0]) == .ResizeNS
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_DOWN, 0, x, y), "", mux, 2)
-        assert app.wins[0].settings_drag_offset is .Some(_)
+        assert app.wins[0].dock_drag_offset is .Some(_)
         assert app.wins[0].pane_buttons_down == 0u8
         assert !app.wins[0].bar_press_active
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_MOVE, 0, x, y - 1600), "", mux, 3)
-        assert (bt_settings_height(app.wins[0].model) - original - 100.0).abs() < 0.1
+        assert (bt_dock_height(app.wins[0].model) - original - 100.0).abs() < 0.1
         app.wins[0].scene.invalidate()
         cht_step_win(mut app.wins[0], text)
         let .Some(term) = app.wins[0].scene.rect_of(root.child("bt_ws_stack")) else { assert false; return }
@@ -1851,18 +1851,18 @@ test "settings divider captures a drag and resizes the actual workspace within s
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_MOVE, 0, x, -16000), "", mux, 4)
         assert bt_ws_bounds(app.wins[0].model).h >= 119.9
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_UP, 0, x, 16000), "", mux, 5)
-        assert app.wins[0].settings_drag_offset is .None
-        assert bt_settings_height(app.wins[0].model) == 160.0
+        assert app.wins[0].dock_drag_offset is .None
+        assert bt_dock_height(app.wins[0].model) == 160.0
         assert app.wins[0].pane_buttons_down == 0u8
         bt_open_settings(mut app.wins[0])
-        assert bt_settings_height(app.wins[0].model) == 0.0
+        assert bt_dock_height(app.wins[0].model) == 0.0
         bt_open_settings(mut app.wins[0])
-        assert bt_settings_height(app.wins[0].model) == 160.0
+        assert bt_dock_height(app.wins[0].model) == 160.0
         let yy = bt_pt_to_fx(645.0)
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_DOWN, 0, x, yy), "", mux, 6)
-        assert app.wins[0].settings_drag_offset is .Some(_)
+        assert app.wins[0].dock_drag_offset is .Some(_)
         assert bt_handle_host_event(mut app, 1, dmtm_host_event(ui.engine.EV_BLUR, 0, 0, 0), "", mux, 7)
-        assert app.wins[0].settings_drag_offset is .None
+        assert app.wins[0].dock_drag_offset is .None
     }
     }
 }
@@ -1881,7 +1881,7 @@ test "agent guidance is client-neutral while client launch controls stay explici
     assert node_text_equals(scene, hint, "Run managed AI agents in the background. Attach to view a session when needed. Approval requests still appear.")
 
     model.settings = .None
-    model.overlay = .AgentJobs
+    model.agent_dock_open = true
     model.cfg.headless_agent_sessions = false
     model.agent_panel.workspace = "demo"
     model.agent_panel.snapshot = AgentDashboard {
@@ -1890,9 +1890,9 @@ test "agent guidance is client-neutral while client launch controls stay explici
     }
     let (panel_scene, _) = open_scene(model, 4096, .Dark)
     defer panel_scene.close()
-    let body = root.child("bt_agent_overlay").child("anchor").child("shadow").child("card").child("body")
-    assert node_text_equals(panel_scene, body.child("projects").child("reconnect"), "Close tab/app or Ctrl+B then d to detach. Select the workspace and agent to reconnect.")
-    assert node_text_equals(panel_scene, body.child("jobs").child("empty"), "No jobs yet. Request a command or connect an AI agent.")
+    let body = root.child("bt_main").child("bt_agent_dock").child("card").child("body")
+    assert node_text_equals(panel_scene, body.child("projects_col").child("projects").child("reconnect"), "Close tab/app or Ctrl+B then d to detach. Select the workspace and agent to reconnect.")
+    assert node_text_equals(panel_scene, body.child("jobs_col").child("jobs").child("empty"), "No jobs yet. Request a command or connect an AI agent.")
     assert count_buttons(panel_scene, "Start or reconnect to managed Codex session") == 1
     assert count_buttons(panel_scene, "Start or reconnect to managed Claude Code session") == 1
 }
@@ -1914,4 +1914,37 @@ test "window opacity controls the native backing independently of blur" {
     let off = bt_backdrop_knobs(cfg, true, false)
     assert off.style == .Regular && off.glass_opacity == 0.0
     assert bt_effective_bg_alpha(cfg) == 1.0
+}
+
+test "AI Command Centre dock reserves live terminal geometry and is an accessible nonmodal group" {
+    for (width, height) in [(1520.0f32, 900.0f32), (1080.0, 700.0), (480.0, 420.0), (320.0, 160.0)] {
+        let m = cht_model()
+        m.win_w = width
+        m.win_h = height
+        let full = bt_ws_bounds(m)
+        m.agent_dock_open = true
+        m.agent_panel = ap_demo_panel()
+        let (scene, _) = open_scene(m, 4096, .Dark)
+        defer scene.close()
+        let root = ui.key("bt_root").child("bt_main")
+        let .Some(terminal) = scene.rect_of(root.child("bt_ws_stack")) else { assert false; return }
+        let .Some(dock) = scene.rect_of(root.child("bt_agent_dock")) else { assert false; return }
+        let bounds = bt_ws_bounds(m)
+        assert full.h > bounds.h && bounds.h > 0.0
+        assert (terminal.h - bounds.h).abs() < 0.1
+        assert (terminal.bottom() - dock.y).abs() < 0.1
+        assert (dock.bottom() - height).abs() < 0.1
+        assert bt_pointer_in_dock(m, dock.y + 1.0)
+        assert !bt_pointer_in_dock(m, terminal.y + terminal.h * 0.5)
+        assert m.overlay is .None
+        let (nodes, bytes) = pack_scene_a11y(scene)
+        assert cht_count_role_label(nodes.view_of(), bytes.view_of(), .Dialog, "AI Command Centre") == 0u64
+        assert cht_count_role_label(nodes.view_of(), bytes.view_of(), .Group, "AI Command Centre") == 1u64
+        assert count_buttons(scene, "Close AI jobs panel") == 1u64
+        if width >= 920.0 {
+            let body = root.child("bt_agent_dock").child("card").child("body")
+            assert scene.rect_of(body.child("projects_col")) is .Some(_)
+            assert scene.rect_of(body.child("jobs_col")) is .Some(_)
+        }
+    }
 }
