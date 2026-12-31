@@ -29,6 +29,7 @@ Instead of making developers watch every command in a terminal window, Cell lets
 
 - Native windows, tabs, nested splits, scrollback, search and command palette.
 - Configurable themes, clipboard policy, fonts, cursor shape and width, padding and text spacing.
+- Docked Settings beneath the terminal, with larger readable controls and independent scrolling. Open or close with the settings button or keyboard shortcut; click the terminal to return typing focus while Settings stays visible.
 - **Synced Sans** as the interface typeface, with a bundled fixed-width Synced Sans derivative available for the terminal grid.
 - Window geometry, tabs, split layouts, focus and working directory recovery on normal launches. Layout recovery opens fresh shells; it does not replay previous commands.
 - Ordinary interactive shells and SSH, subject to your usual user permissions. Cell's managed execution policy does not change the behaviour of your personal shell.
@@ -180,7 +181,7 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure. No comparative speed claim is made for this release.
 
-**Current local alpha: v0.1.0, build 14.** On 31 December 2026, 225 regression tests passed (180 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
+**Current local alpha: v0.1.0, build 15.** On 31 December 2026, 226 regression tests passed (181 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
 
 To reproduce the standard suite, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
 

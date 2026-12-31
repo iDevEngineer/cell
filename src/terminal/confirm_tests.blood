@@ -33,10 +33,11 @@ test "confirm_alert_for shares copy with chrome and suppresses in-window card fo
     assert cht_count_role_label(nnodes.view_of(), nbytes.view_of(), .Dialog, "Close tab?") == 0u64
 
     // Native ImportGhostty sheet keeps Settings rendered behind it without the confirm card.
+    m.settings = .Some(BtSettingsPane { tab: .Behavior })
     m.overlay = .Confirm { kind: .ImportGhostty, running_count: 0u64, title: "config.toml", native_alert: ui.AlertId.from_raw(8i32) }
     let (inodes, ibytes) = cht_pack_a11y(m)
     assert cht_count_role_label(inodes.view_of(), ibytes.view_of(), .Dialog, "Replace existing config?") == 0u64
-    assert cht_count_role_label(inodes.view_of(), ibytes.view_of(), .Dialog, "Settings") == 1u64
+    assert cht_count_role_label(inodes.view_of(), ibytes.view_of(), .Group, "Settings") == 1u64
 }
 
 test "bt_request_close_pane matches split, single-pane tab, and last-tab window scope" {
@@ -121,7 +122,7 @@ test "native EV_ALERT checks token, blocks stray overlay input, and preserves qu
         // Matching cancel on ImportGhostty returns to Settings Behavior tab.
         app.wins[0u64].model.overlay = .Confirm { kind: .ImportGhostty, running_count: 0u64, title: "c", native_alert: ui.AlertId.from_raw(43i32) }
         assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.EV_ALERT, 0u32, 43i32, ui.ALERT_CANCEL), "", mux, 8u64)
-        assert app.wins[0u64].model.overlay is .Settings { tab: .Behavior, .. }
+        assert app.wins[0u64].model.settings is .Some(BtSettingsPane { tab: .Behavior, .. })
 
         // Matching confirm on QuitApp sets app.quitting.
         app.wins[0u64].model.overlay = .Confirm { kind: .QuitApp, running_count: 1u64, title: "", native_alert: ui.AlertId.from_raw(44i32) }
