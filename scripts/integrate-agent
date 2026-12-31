@@ -12,7 +12,11 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import cell_paths
+DATA_ROOT = cell_paths.data_root()
 BROKER = ROOT / "bin" / "cell"
 SERVER = ROOT / "scripts" / "integrate-agent-mcp.py"
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
@@ -20,7 +24,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 def workspace(name):
     if not NAME.fullmatch(name):
         raise ValueError("Workspace must be 1–64 lower-case letters, numbers, hyphens or underscores")
-    base = ROOT / "workspaces"
+    base = DATA_ROOT / "workspaces"
     p = base / name
     if base.is_symlink() or p.is_symlink() or not p.is_dir() or p.resolve().parent != base.resolve():
         raise ValueError("Unknown or unsafe workspace. Create it using cell workspace-create NAME.")
@@ -189,7 +193,13 @@ def probe(name):
         raise ValueError("MCP scope failed")
     return [t["name"] for t in result[2]["tools"]]
 
-def probe_env(home):
+def probe_env(home, use_workspace=False):
+    if use_workspace:
+        pointer = pathlib.Path(home) / ".config/cell/agent-data-root"
+        pointer.parent.mkdir(parents=True, mode=0o700)
+        fd = os.open(pointer, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(str(DATA_ROOT.resolve()) + "\n")
     # Do not load either client's user account, credentials, or global MCP list.
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home),
             "TMPDIR": str(home), "LANG": "en_US.UTF-8"}
@@ -197,7 +207,7 @@ def probe_env(home):
 def codex_app_server_probe(binary, name, cwd):
     # Use the installed client's real MCP inventory API: no AI turn or model call.
     with tempfile.TemporaryDirectory(prefix="cell-codex-check-") as directory:
-        env = probe_env(directory)
+        env = probe_env(directory, use_workspace=True)
         env["CODEX_HOME"] = directory
         config_result = subprocess.run(
             [binary, *codex_flags(name), "mcp", "get", "cell", "--json"], cwd=cwd,
@@ -276,7 +286,7 @@ def claude_health_probe(binary, name):
         home.mkdir()
         project = pathlib.Path(directory) / "project"
         project.mkdir()
-        env = probe_env(home)
+        env = probe_env(home, use_workspace=True)
         env["CLAUDE_CONFIG_DIR"] = str(home / ".claude")
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         subprocess.run([binary, "mcp", "add", "--scope", "local", "cell", "--", str(SERVER), name],

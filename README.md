@@ -97,40 +97,39 @@ See [remote SSH workspaces](docs/remote-ssh.md) for the exact configuration, pub
 - Apple Silicon Mac, with macOS 15 or later declared in the app bundle. Compatibility is currently verified on the development Mac, not across every macOS release.
 - Build tools: Xcode command-line tools (including Swift), system Python 3 and the pinned Blood toolchain, fetched and checksum-verified by the build script.
 - For managed interactive agent sessions: Homebrew tmux at `/opt/homebrew/bin/tmux`, plus an installed and authenticated client supported by the [managed launchers](docs/integrations.md).
-- Keep a local checkout at `~/Projects/personal/cell` for this alpha. The native application's AI integration currently expects that path and depends on the checkout's broker and compiled policy. This is not yet a standalone distributable app.
+- The built app is relocatable and does not need a source checkout. Managed agent features use Apple's system Python 3.9+ (`/usr/bin/python3`, available with Command Line Tools); detached agent sessions additionally require Homebrew tmux and the installed client. Normal terminal use does not need those agent dependencies.
 
 ### Build and launch
 
 From the checkout:
 
 ```sh
-cd ~/Projects/personal/cell
 ./scripts/build.sh
 open dist/Cell.app
 ```
 
-The build produces an ad-hoc-signed ARM64 app and the local Blood policy executable. The build script retrieves the pinned archives if missing, verifies their checksums, and builds offline after that.
+The build produces an ad-hoc-signed ARM64 app containing the native Blood policy executable, broker, session launchers and font assets. The build script retrieves the pinned archives if missing, verifies their checksums, and builds offline after that.
 
-For local installation, verify the bundle with `codesign --verify --deep --strict dist/Cell.app`. Quit the existing installed app when convenient, back it up, and copy the new bundle to Applications. Configuration remains in `~/.config/cell/`.
+For local installation, verify the bundle with `codesign --verify --deep --strict dist/Cell.app`. Quit the existing installed app when convenient, back it up, and copy the new bundle to Applications. Configuration remains in `~/.config/cell/`; new agent data lives in `~/Library/Application Support/Cell/`. See [distribution and local installation](docs/distribution.md) for the verified archive and preserving existing private agent data.
 
 ### First managed command
 
-Use the GUI or the repository CLI. To install the short `cell` command in `~/.local/bin`, run `./scripts/install-cli.py` and ensure that directory is on your PATH. The installer refuses to overwrite an existing unrelated `cell` command. The repository CLI also works directly:
+Use the GUI or the bundled CLI. To install the short `cell` command in `~/.local/bin`, run `/Applications/Cell.app/Contents/Resources/Cell/scripts/install-cli.py` and ensure that directory is on your PATH. Adjust the bundle path if installed elsewhere. The installer refuses to overwrite an existing unrelated `cell` command.
 
 ```sh
-./bin/cell workspace-create example
-./bin/cell start example -- /bin/echo "Hello from Cell"
+cell workspace-create example
+cell start example -- /bin/echo "Hello from Cell"
 # Review the native permission request. Copy the returned job ID:
-./bin/cell status JOB_ID
-./bin/cell history example
+cell status JOB_ID
+cell history example
 ```
 
 For a headless AI session, for example using the Codex launcher:
 
 ```sh
-./bin/cell session start codex example
-./bin/cell session list
-./bin/cell session attach codex example
+cell session start codex example
+cell session list
+cell session attach codex example
 # Replace codex with claude for Claude Code.
 ```
 
@@ -198,7 +197,7 @@ To reproduce the standard suite and the client-specific integration checks, buil
 
 ## Current status
 
-Cell is a working **local alpha**, exploring what an AI-native terminal can be. It is not yet notarised, production-hardened, cross-platform or a complete Ghostty replacement. The key next steps are standalone packaging, broader terminal compatibility and profiling the remaining sustained-output bottlenecks. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
+Cell is a working **local alpha**, exploring what an AI-native terminal can be. It is not yet notarised, production-hardened, cross-platform or a complete Ghostty replacement. The key next steps are signing and notarisation for external distribution, broader terminal compatibility and profiling the remaining sustained-output bottlenecks. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
 
 Further documentation: [Session recovery](docs/restore.md) · [Cursor settings](docs/cursor-width.md) · [Remote SSH safety](docs/remote-ssh.md).
 

@@ -32,14 +32,24 @@ tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{host/abi.bl
 export BLOOD_TOOLCHAIN=local BLOOD_OFFLINE=1 BLOOD_JOBS="${BLOOD_JOBS:-4}"
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store build --release bterm.main -o ../../dist/cell-native)
 (cd src/agent-policy; ../../.toolchain/blood --db ../../dist/policy-store build --release -o ../../dist/cell-policy)
-mkdir -p dist/Cell.app/Contents/{MacOS,Resources}
-cp dist/cell-native dist/Cell.app/Contents/MacOS/Cell
-cp assets/Info.plist dist/Cell.app/Contents/Info.plist
-cp LICENSE THIRD-PARTY-NOTICES.md dist/Cell.app/Contents/Resources/
-mkdir -p dist/Cell.app/Contents/Resources/fonts
-cp assets/fonts/*.ttf assets/fonts/OFL.txt dist/Cell.app/Contents/Resources/fonts/
-mkdir -p dist/Cell.app/Contents/Resources/fonts/mono
-cp assets/fonts/mono/*.ttf dist/Cell.app/Contents/Resources/fonts/mono/
+stage="$(mktemp -d dist/.cell-stage.XXXXXX)"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/Cell.app"
+mkdir -p "$app/Contents/"{MacOS,Resources,Helpers}
+cp dist/cell-native "$app/Contents/MacOS/Cell"
+cp dist/cell-policy "$app/Contents/Helpers/cell-policy"
+cp assets/Info.plist "$app/Contents/Info.plist"
+cp LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/fonts/mono"
+cp assets/fonts/*.ttf assets/fonts/OFL.txt "$app/Contents/Resources/fonts/"
+cp assets/fonts/mono/*.ttf "$app/Contents/Resources/fonts/mono/"
+runtime="$app/Contents/Resources/Cell"
+mkdir -p "$runtime/"{bin,scripts,skills/cell-execution}
+cp bin/cell bin/cell_paths.py bin/cell_ssh.py "$runtime/bin/"
+# The guardian is present in integrated security builds; never copy arbitrary checkout contents.
+if [ -f bin/cell_guard.py ]; then cp bin/cell_guard.py "$runtime/bin/"; fi
+cp scripts/{agent-session,agent-session.conf,integrate-agent,integrate-agent-mcp.py,install-cli.py} "$runtime/scripts/"
+cp skills/cell-execution/SKILL.md "$runtime/skills/cell-execution/"
 sips -z 1024 1024 assets/icon.png --out dist/icon.png >/dev/null
 mkdir -p dist/Cell.iconset
 for size in 16 32 128 256 512; do
@@ -47,7 +57,10 @@ for size in 16 32 128 256 512; do
   double=$((size*2))
   sips -z "$double" "$double" dist/icon.png --out "dist/Cell.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
-/usr/bin/iconutil -c icns -o dist/Cell.app/Contents/Resources/Cell.icns dist/Cell.iconset
-codesign --force --sign - --identifier com.syncedco.cell dist/Cell.app
-codesign --verify --deep --strict dist/Cell.app
+/usr/bin/iconutil -c icns -o "$app/Contents/Resources/Cell.icns" dist/Cell.iconset
+codesign --force --sign - --identifier com.syncedco.cell.policy "$app/Contents/Helpers/cell-policy"
+codesign --force --sign - --identifier com.syncedco.cell "$app"
+codesign --verify --deep --strict "$app"
+rm -rf dist/Cell.app
+mv "$app" dist/Cell.app
 echo "Built dist/Cell.app. Quit the installed copy before manually replacing it."

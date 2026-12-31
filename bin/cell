@@ -4,13 +4,16 @@ import argparse, datetime, fcntl, json, os, pathlib, re, selectors, signal, subp
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # The script is also imported by scoped MCP and unit tests via SourceFileLoader.
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "bin"))
+import cell_paths
 import cell_ssh as ssh_support
 SSH_HOME = pathlib.Path.home()
-STATE = ROOT / ".agent-state"
-WORKSPACES = ROOT / "workspaces"
+DATA_ROOT = cell_paths.data_root()
+STATE = DATA_ROOT / ".agent-state"
+WORKSPACES = DATA_ROOT / "workspaces"
 JOBS = STATE / "jobs"
-POLICY = ROOT / "dist" / "cell-policy"
+POLICY = cell_paths.policy_path(ROOT)
 MAX_OUTPUT = 1024 * 1024
 APPROVAL_QUEUE_LIMIT = 300
 PROGRESS_INTERVAL = .75
@@ -28,6 +31,7 @@ def setup():
     for p in (STATE, JOBS, WORKSPACES):
         if p.is_symlink():
             raise ValueError("Symlinked state or workspace root is not permitted")
+        p.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
         p.mkdir(mode=0o700, exist_ok=True)
 
 def checked_name(name):
@@ -466,7 +470,7 @@ def history(name=None, active_first=False):
 
 def list_workspaces():
     setup()
-    return [{"name": p.name, "path": str(p)} for p in sorted(WORKSPACES.iterdir())
+    return [{"name": p.name, "path": str(p.resolve())} for p in sorted(WORKSPACES.iterdir())
             if NAME.fullmatch(p.name) and p.is_dir() and not p.is_symlink()]
 
 def panel_text(value, limit):
@@ -606,6 +610,7 @@ def main():
     sub = parser.add_subparsers(dest="action",required=True)
     p = sub.add_parser("workspace-create"); p.add_argument("name")
     sub.add_parser("workspace-list")
+    p = sub.add_parser("workspace-path"); p.add_argument("name")
     p=sub.add_parser("ssh-host-list");p.add_argument("name")
     p=sub.add_parser("ssh-host-add-json");p.add_argument("name");p.add_argument("host_json")
     p=sub.add_parser("ssh-host-remove");p.add_argument("name");p.add_argument("alias")
@@ -638,9 +643,7 @@ def main():
     if a.action == "mcp": mcp(); return
     if a.action == "open":
         cwd = workspace(a.name) if a.name else pathlib.Path.home()
-        installed = pathlib.Path("/Applications/Cell.app")
-        if not installed.is_dir(): installed = pathlib.Path.home()/"Applications"/"Cell.app"
-        if not installed.is_dir(): installed = ROOT/"dist"/"Cell.app"
+        installed = cell_paths.app_bundle(ROOT)
         subprocess.run(["/usr/bin/open","-n",str(installed),"--args","--dir",str(cwd)],check=True)
         return
     if a.action == "start":
@@ -651,6 +654,7 @@ def main():
     elif a.action == "history": data = history(a.name)
     elif a.action == "workspace-create": data = {"name":a.name,"path":str(workspace(a.name,True))}
     elif a.action == "workspace-list": data = list_workspaces()
+    elif a.action == "workspace-path": data = {"name":a.name,"path":str(workspace(a.name))}
     elif a.action == "dashboard": data = dashboard(a.id)
     elif a.action == "start-json": data = start_json(a.name,a.argv_json)
     elif a.action == "ssh-host-list": data = ssh_hosts(a.name)

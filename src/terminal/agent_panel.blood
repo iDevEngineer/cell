@@ -89,23 +89,44 @@ priv fn ap_valid_job(id: str) -> bool {
     true
 }
 
-priv fn ap_root(home: str) -> str {
-    if home.is_empty() { return "" }
-    std.path.join(home, "Projects/personal/cell")
+priv fn ap_runtime_root(executable: str) -> str {
+    let dir = cio_host_parent(executable) ?? ""
+    let parent = cio_host_parent(dir) ?? ""
+    if dir.ends_with("/MacOS") && parent.ends_with("/Contents") {
+        return std.path.join(parent, "Resources/Cell")
+    }
+    if dir.ends_with("/dist") { return parent }
+    ""
 }
 
-priv fn ap_workspace_path(home: str, name: str) -> str {
-    if !ap_valid_name(name) || home.is_empty() { return "" }
-    std.path.join(std.path.join(ap_root(home), "workspaces"), name)
+priv fn ap_root() -> str needs { std.sys.Process } {
+    let executable: str = try { std.sys.Process.self_path()? } catch {
+        std.sys.IoError { .. } => "",
+    }
+    ap_runtime_root(executable)
+}
+
+priv fn ap_workspace_path(name: str) -> str needs { std.sys.Process } {
+    if !ap_valid_name(name) { return "" }
+    let raw = match ap_broker(["workspace-path", name.clone()]) {
+        .Ok(s) => s,
+        .Err(_) => return "",
+    }
+    let entry = try { std.json.decode<AgentWorkspace>(raw)? } catch {
+        std.json.Bad { .. } => return "",
+    }
+    if entry.name != name || !std.path.is_abs_in(std.path.host_flavor(), entry.path) { return "" }
+    entry.path
 }
 
 @derive(std.Json)
 priv struct AgentBrokerError { error: str }
 
-priv fn ap_broker(home: str, args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
-    if home.is_empty() { return .Err("Home folder unavailable") }
+priv fn ap_broker(args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+    let root = ap_root()
+    if root.is_empty() { return .Err("Cell runtime unavailable") }
     let cmd = std.sys.command("/usr/bin/python3")
-    cmd.args.push(std.path.join(ap_root(home), "bin/cell"))
+    cmd.args.push(std.path.join(root, "bin/cell"))
     for arg in args { cmd.args.push(arg.clone()) }
     cmd.timeout_ns = 2_500_000_000u64
     let response = try { std.sys.Process.run_status(cmd)? } catch {
@@ -123,10 +144,10 @@ priv fn ap_broker(home: str, args: Vec<str>) -> Result<str, str> needs { std.sys
     }
 }
 
-priv fn ap_refresh(mut panel: AgentPanel, home: str, now: u64) -> bool needs { std.sys.Process } {
+priv fn ap_refresh(mut panel: AgentPanel, now: u64) -> bool needs { std.sys.Process } {
     panel.last_poll_ns = now
     let selected = panel.selected.clone()
-    let raw = match ap_broker(home, ["dashboard", selected]) {
+    let raw = match ap_broker(["dashboard", selected]) {
         .Ok(s) => s,
         .Err(error) => {
             panel.notice = error
@@ -195,9 +216,9 @@ priv fn ap_quote(value: str) -> str {
     out
 }
 
-priv fn ap_agent_command(home: str, client: str, name: str, existing_only: bool) -> str {
-    if !ap_valid_name(name) || home.is_empty() || !(client == "codex" || client == "claude") { return "" }
-    let script = std.path.join(ap_root(home), "scripts/agent-session")
+priv fn ap_agent_command(root: str, client: str, name: str, existing_only: bool) -> str {
+    if !ap_valid_name(name) || root.is_empty() || !(client == "codex" || client == "claude") { return "" }
+    let script = std.path.join(root, "scripts/agent-session")
     let action = if existing_only { "attach-existing" } else { "attach" }
     "exec ${ap_quote(script)} ${action} ${ap_quote(client)} ${ap_quote(name)}"
 }
@@ -209,10 +230,12 @@ test "agent panel accepts only managed project and job identifiers" {
     assert !ap_valid_name("")
     assert ap_valid_job("0123456789abcdef0123456789abcdef")
     assert !ap_valid_job("../0123456789abcdef0123456789abcdef")
-    assert ap_workspace_path("/Users/demo", "project") == "/Users/demo/Projects/personal/cell/workspaces/project"
-    assert ap_agent_command("/Users/demo", "codex", "demo", false) == "exec '/Users/demo/Projects/personal/cell/scripts/agent-session' attach 'codex' 'demo'"
+    assert ap_runtime_root("/Applications/My Cell.app/Contents/MacOS/Cell") == "/Applications/My Cell.app/Contents/Resources/Cell"
+    assert ap_runtime_root("/scratch/cell/dist/cell-native") == "/scratch/cell"
+    assert ap_runtime_root("/scratch/other") == ""
+    assert ap_agent_command("/Users/demo", "codex", "demo", false) == "exec '/Users/demo/scripts/agent-session' attach 'codex' 'demo'"
     assert ap_agent_command("/Users/demo","other","demo", false) == ""
-    assert ap_agent_command("/Users/demo", "claude", "demo", true) == "exec '/Users/demo/Projects/personal/cell/scripts/agent-session' attach-existing 'claude' 'demo'"
+    assert ap_agent_command("/Users/demo", "claude", "demo", true) == "exec '/Users/demo/scripts/agent-session' attach-existing 'claude' 'demo'"
 }
 
 /// Split display output without giving escape sequences to the terminal renderer.

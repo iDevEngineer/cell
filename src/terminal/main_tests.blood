@@ -2083,7 +2083,11 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
 /// native tab-opening path never receives this mock successful session state.
 priv layer DmtmHeadlessAgentProcess: std.sys.Process {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        let broker: str = "/scratch/home/Projects/personal/cell/bin/cell"
+        let broker: str = "/scratch/Cell.app/Contents/Resources/Cell/bin/cell"
+        if cmd.program == "/usr/bin/python3" && cmd.args.len() == 3u64 && cmd.args[0u64] == broker &&
+            cmd.args[1u64] == "workspace-path" && cmd.args[2u64] == "demo" {
+            return std.sys.Output { status: .Code { code: 0 }, stdout: "{\"name\":\"demo\",\"path\":\"/scratch/workspaces/demo\"}", stderr: "" }
+        }
         if cmd.program == "/usr/bin/python3" && cmd.args.len() == 5u64 &&
             cmd.args[0u64] == broker && cmd.args[1u64] == "session" && cmd.args[2u64] == "start" &&
             cmd.args[3u64] == "codex" && cmd.args[4u64] == "demo" {
@@ -2091,11 +2095,11 @@ priv layer DmtmHeadlessAgentProcess: std.sys.Process {
         }
         if cmd.program == "/usr/bin/python3" && cmd.args.len() == 3u64 && cmd.args[0u64] == broker &&
             cmd.args[1u64] == "dashboard" {
-            return std.sys.Output { status: .Code { code: 0 }, stdout: "{\"workspaces\":[{\"name\":\"demo\",\"path\":\"/scratch/home/Projects/personal/cell/workspaces/demo\",\"activity\":\"\"}],\"sessions\":[{\"workspace\":\"demo\",\"client\":\"codex\",\"id\":\"codex-demo\",\"attached\":false,\"state\":\"running\"}],\"jobs\":[],\"selected\":\"\",\"stdout\":\"\",\"stderr\":\"\"}", stderr: "" }
+            return std.sys.Output { status: .Code { code: 0 }, stdout: "{\"workspaces\":[{\"name\":\"demo\",\"path\":\"/scratch/workspaces/demo\",\"activity\":\"\"}],\"sessions\":[{\"workspace\":\"demo\",\"client\":\"codex\",\"id\":\"codex-demo\",\"attached\":false,\"state\":\"running\"}],\"jobs\":[],\"selected\":\"\",\"stdout\":\"\",\"stderr\":\"\"}", stderr: "" }
         }
         std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "Unexpected fixture command" }
     }
-    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+    fn self_path() -> str fails { std.sys.IoError } { "/scratch/Cell.app/Contents/MacOS/Cell" }
     fn pid() -> u32 { 1u32 }
     fn kill(pid: u64, sig: i32) fails { std.os.Errno } { let _ = pid; let _ = sig; fail std.os.Errno { code: std.os.ESRCH } }
     fn ignore_sigpipe() { () }
@@ -2113,7 +2117,7 @@ test "headless agent action dispatches exact detached start without opening a ta
         app.wins[0u64].model.cfg = cfg_clone(app.cfg)
         app.wins[0u64].model.overlay = .AgentJobs
         app.wins[0u64].model.agent_panel.workspace = "demo"
-        app.wins[0u64].model.agent_panel.snapshot.workspaces = [AgentWorkspace { name: "demo", path: "/scratch/home/Projects/personal/cell/workspaces/demo" }]
+        app.wins[0u64].model.agent_panel.snapshot.workspaces = [AgentWorkspace { name: "demo", path: "/scratch/workspaces/demo" }]
         let tabs = app.wins[0u64].model.ws.tabs.len()
         let panes = app.wins[0u64].model.panes.len()
         let wid = app.wins[0u64].model.win_id

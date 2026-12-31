@@ -12,6 +12,7 @@ import json
 import pathlib
 import sys
 
+sys.dont_write_bytecode = True
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BROKER_PATH = ROOT / "bin" / "cell"
 MAX_MESSAGE = 65536

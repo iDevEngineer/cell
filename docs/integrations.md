@@ -7,15 +7,15 @@ Cell is model-agnostic. Any installed terminal client can run in a normal Cell s
 Launch an interactive AI session from a Cell-managed project using the helper:
 
 ```sh
-cd ~/Projects/personal/cell
-./bin/cell workspace-create example
-./bin/cell open example
-./scripts/integrate-agent codex example
+runtime="/Applications/Cell.app/Contents/Resources/Cell"
+cell workspace-create example
+cell open example
+"$runtime/scripts/integrate-agent" codex example
 # Or:
-./scripts/integrate-agent claude example
+"$runtime/scripts/integrate-agent" claude example
 ```
 
-The launcher starts the installed client in `workspaces/example` with a session-only stdio MCP configuration. It applies no permanent global settings, does not copy credentials, does not launch a service, and does not alter the client's normal permission or sandbox options. Codex receives explicit per-session configuration overrides; Claude Code's strict MCP configuration uses only this Cell MCP server for that specific session and leaves other saved configurations intact for normal Claude Code sessions. Authentication remains the client's normal responsibility. Model calls/charges occur only when you actually use a client.
+The launcher starts the installed client in its configured private agent data directory (see `cell workspace-path example`) with a session-only stdio MCP configuration. It applies no permanent global settings, does not copy credentials, does not launch a service, and does not alter the client's normal permission or sandbox options. Codex receives explicit per-session configuration overrides; Claude Code's strict MCP configuration uses only this Cell MCP server for that specific session and leaves other saved configurations intact for normal Claude Code sessions. Authentication remains the client's normal responsibility. Model calls/charges occur only when you actually use a client.
 
 The helper passes an absolute script path and generates arguments without shell interpolation. It finds the installed client on PATH, with normal local macOS installation paths as fallbacks.
 
@@ -38,8 +38,9 @@ This interface is not an OS sandbox for the AI client itself: the installed clie
 ## Verify locally without model calls
 
 ```sh
-./scripts/integrate-agent codex demo --check
-./scripts/integrate-agent claude demo --check
+runtime="/Applications/Cell.app/Contents/Resources/Cell"
+"$runtime/scripts/integrate-agent" codex demo --check
+"$runtime/scripts/integrate-agent" claude demo --check
 /usr/bin/python3 -m unittest discover -s tests -p 'test_integrations.py' -v
 ```
 
@@ -53,12 +54,12 @@ For a client that supports local stdio MCP, create your workspace with `cell wor
 
 ```json
 {
-  "command": "/absolute/path/to/cell/scripts/integrate-agent-mcp.py",
+  "command": "/Applications/Cell.app/Contents/Resources/Cell/scripts/integrate-agent-mcp.py",
   "args": ["example"]
 }
 ```
 
-Use the actual absolute checkout path and workspace name. The server must run locally on the same Mac, speaks stdio MCP, and exposes only the selected workspace. Prefer the scoped server over the unscoped broker. Confirm that the client discovers the Cell tools and can call `workspace_info` before submitting approved commands. Do not auto-approve project files from an untrusted checkout. For supported managed clients, the launcher is preferred: it does not require editing global client settings. The manual MCP transport is client-neutral; individual third-party clients have not all been tested.
+Use the actual absolute installed bundle runtime path and workspace name. The server must run locally on the same Mac, speaks stdio MCP, and exposes only the selected workspace. Prefer the scoped server over the unscoped broker. Confirm that the client discovers the Cell tools and can call `workspace_info` before submitting approved commands. Do not auto-approve project files from an untrusted checkout. For supported managed clients, the launcher is preferred: it does not require editing global client settings. The manual MCP transport is client-neutral; individual third-party clients have not all been tested.
 
 ## Cell-first execution guidance (preferred by default)
 

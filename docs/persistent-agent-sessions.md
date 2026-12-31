@@ -21,7 +21,7 @@ share that directory and can conflict.
   or production work.
 - Requires the local Homebrew tmux binary at `/opt/homebrew/bin/tmux`. No
   installation or changes are made to normal tmux or client settings.
-  The server uses its own strictly private socket in `.agent-session/`, its own
+  The server uses its own strictly private socket in `.agent-session/` under the private agent data root, its own
   committed configuration and no transcript files. It uses standard home-directory
   client authentication/configuration, not inherited workspace-specific token,
   credential, SSH socket or profile variables. The live terminal buffer

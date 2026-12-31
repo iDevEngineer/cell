@@ -27,6 +27,11 @@ class SessionTests(unittest.TestCase):
         self.script.parent.mkdir()
         for name in ("agent-session","agent-session.conf"):
             shutil.copy2(ROOT/"scripts"/name,self.script.parent/name)
+        (self.root/"bin").mkdir()
+        shutil.copy2(ROOT/"bin/cell_paths.py",self.root/"bin/cell_paths.py")
+        pointer=self.root/".config/cell/agent-data-root"
+        pointer.parent.mkdir(parents=True, mode=0o700)
+        pointer.write_text(str(self.root.resolve())+"\n"); pointer.chmod(0o600)
         fake=self.script.parent/"integrate-agent"
         fake.write_text("""#!/usr/bin/python3
 import os, pathlib, sys, time, json

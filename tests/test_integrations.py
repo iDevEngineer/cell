@@ -1,4 +1,5 @@
 """Local integration checks: no model calls, credentials or approved execution."""
+import os
 import importlib.machinery
 import importlib.util
 import json
@@ -126,12 +127,12 @@ class ClientArgumentsTests(unittest.TestCase):
         self.assertIn("Never bypass", policy)
 
     def test_workspace_validation_rejects_traversal_and_symlink(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(LAUNCHER, "ROOT", pathlib.Path(directory)):
-            base = LAUNCHER.ROOT / "workspaces"
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(LAUNCHER, "DATA_ROOT", pathlib.Path(directory)):
+            base = LAUNCHER.DATA_ROOT / "workspaces"
             base.mkdir()
             (base / "ok").mkdir()
-            (LAUNCHER.ROOT / "other").mkdir()
-            (base / "bad").symlink_to(LAUNCHER.ROOT / "other")
+            (LAUNCHER.DATA_ROOT / "other").mkdir()
+            (base / "bad").symlink_to(LAUNCHER.DATA_ROOT / "other")
             self.assertEqual(LAUNCHER.workspace("ok"), (base / "ok").resolve())
             for name in ["../other", "bad", "missing", ".", "a/b", "Upper"]:
                 with self.assertRaises(ValueError):
@@ -139,13 +140,11 @@ class ClientArgumentsTests(unittest.TestCase):
 
     def test_real_stdio_handshake_and_workspace_info(self):
         # Fresh unique managed workspace; workspace_info is read-only and no job is requested.
-        broker = MCP.load_broker()
-        broker.setup()
-        folder = pathlib.Path(tempfile.mkdtemp(prefix="integration-check-", dir=broker.WORKSPACES))
-        try:
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"HOME":directory}):
+            broker = MCP.load_broker()
+            broker.setup()
+            folder = pathlib.Path(tempfile.mkdtemp(prefix="integration-check-", dir=broker.WORKSPACES))
             self.assertIn("run_start", LAUNCHER.probe(folder.name))
-        finally:
-            folder.rmdir()
 
 if __name__ == "__main__":
     unittest.main()

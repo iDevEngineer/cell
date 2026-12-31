@@ -5045,10 +5045,9 @@ priv fn bt_agent_open_tab(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let name = app.wins[wi].model.agent_panel.workspace.clone()
-    let home = app.wins[wi].model.home.clone()
-    let cwd = ap_workspace_path(home, name)
+    let cwd = ap_workspace_path(name)
     if cwd.is_empty() { return }
-    let cmd = if client.is_empty() { "" } else { ap_agent_command(home, client, name, existing_only) }
+    let cmd = if client.is_empty() { "" } else { ap_agent_command(ap_root(), client, name, existing_only) }
     if !client.is_empty() && cmd.is_empty() { return }
     let found = false
     for w in app.wins[wi].model.agent_panel.snapshot.workspaces {
@@ -5092,15 +5091,14 @@ needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, st
     }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let name = app.wins[wi].model.agent_panel.workspace.clone()
-    let home = app.wins[wi].model.home.clone()
-    let cwd = ap_workspace_path(home, name)
+    let cwd = ap_workspace_path(name)
     if cwd.is_empty() || !(client == "codex" || client == "claude") { return }
     let found = false
     for w in app.wins[wi].model.agent_panel.snapshot.workspaces {
         if w.name == name && w.path == cwd { found = true }
     }
     if !found { return }
-    match ap_broker(home, ["session", "start", client.clone(), name]) {
+    match ap_broker(["session", "start", client.clone(), name]) {
         .Ok(_) => {
             app.wins[wi].model.agent_panel.notice = "Background session requested; attach to view when ready."
             bt_agent_refresh_window(mut app.wins[wi], now_ns)
@@ -5111,12 +5109,10 @@ needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, st
 }
 
 priv fn bt_agent_refresh_window(mut win: BtWin, now_ns: u64) needs { std.sys.Process } {
-    let home = win.model.home.clone()
-    if ap_refresh(mut win.model.agent_panel, home, now_ns) { win.model.dirty = true }
+    if ap_refresh(mut win.model.agent_panel, now_ns) { win.model.dirty = true }
 }
 
 priv fn bt_agent_action(mut win: BtWin, msg: BtMsg, now_ns: u64) needs { std.sys.Process, ui.WindowHost } {
-    let home = win.model.home.clone()
     match msg {
         .OpenAgentJobs => {
             win.model.overlay = .AgentJobs
@@ -5164,7 +5160,7 @@ priv fn bt_agent_action(mut win: BtWin, msg: BtMsg, now_ns: u64) needs { std.sys
                 .None => [],
             }
             if args.is_empty() { win.model.agent_panel.notice = "Enter a valid workspace or exact command first" } else {
-                match ap_broker(home, args) {
+                match ap_broker(args) {
                     .Ok(_) => {
                         win.model.agent_panel.notice = if kind is .Workspace { "Workspace created" } else { "Request queued. Cell will ask for your permission." }
                         win.model.agent_panel.edit = .None
@@ -5183,7 +5179,7 @@ priv fn bt_agent_action(mut win: BtWin, msg: BtMsg, now_ns: u64) needs { std.sys
                 if job.id == id && job.active && !job.cancel_requested { active = true }
             }
             if ap_valid_job(id) && active {
-                match ap_broker(home, ["cancel", id]) {
+                match ap_broker(["cancel", id]) {
                     .Ok(_) => { win.model.agent_panel.notice = "Cancellation requested"; bt_agent_refresh_window(mut win, now_ns) }
                     .Err(msg) => { win.model.agent_panel.notice = msg }
                 }

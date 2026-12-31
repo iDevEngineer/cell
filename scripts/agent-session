@@ -9,9 +9,13 @@ import stat
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WORKSPACES = ROOT / "workspaces"
-LIVE = ROOT / ".agent-session"
+sys.path.insert(0, str(ROOT / "bin"))
+import cell_paths
+DATA_ROOT = cell_paths.data_root()
+WORKSPACES = DATA_ROOT / "workspaces"
+LIVE = DATA_ROOT / ".agent-session"
 SOCKET = LIVE / "server"
 CONFIG = ROOT / "scripts/agent-session.conf"
 LAUNCHER = ROOT / "scripts/integrate-agent"

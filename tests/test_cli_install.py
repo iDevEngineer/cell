@@ -39,4 +39,19 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(existing.is_symlink())
             self.assertFalse((home / ".local/bin/cell").exists())
 
+    def test_private_data_pointer_is_explicit_and_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            older, other = home / "prior", home / "other"
+            older.mkdir(mode=0o700); other.mkdir(mode=0o700)
+            self.assertEqual(module.preserve_data_root(older, home), older.resolve())
+            self.assertEqual(module.data_root(home), older.resolve())
+            with self.assertRaises(FileExistsError):
+                module.preserve_data_root(other, home)
+            pointer = home / ".config/cell/agent-data-root"
+            self.assertEqual(pointer.stat().st_mode & 0o777, 0o600)
+            pointer.chmod(0o644)
+            with self.assertRaises(ValueError):
+                module.data_root(home)
+
 if __name__ == "__main__": unittest.main()
