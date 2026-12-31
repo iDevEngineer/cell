@@ -1,0 +1,58 @@
+name: Verify Cell
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Clean Apple Silicon build and tests
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      BLOOD_JOBS: '2'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify clean build environment
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test ! -e .toolchain
+          test ! -e dist
+          xcode-select -p
+          /usr/bin/python3 --version
+          /usr/bin/python3 -c 'import sys; assert sys.version_info >= (3, 9)'
+          # Detached-session tests require a real tmux executable.
+          if [ ! -x /opt/homebrew/bin/tmux ]; then
+            brew install tmux
+          fi
+          /opt/homebrew/bin/tmux -V
+
+      - name: Build pinned Blood toolchain sources and verify signatures
+        run: |
+          ./scripts/build.sh
+          codesign --verify --deep --strict dist/Cell.app
+
+      - name: Run native and broker regression suite
+        run: ./scripts/test.sh
+
+      - name: Verify relocatable package
+        run: ./scripts/package.sh
+
+      - name: Ensure build and tests did not change tracked source
+        run: |
+          git diff --exit-code HEAD --
+          test -z "$(git ls-files --others --exclude-standard)"

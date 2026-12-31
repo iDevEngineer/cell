@@ -108,7 +108,7 @@ From the checkout:
 open dist/Cell.app
 ```
 
-The build produces an ad-hoc-signed ARM64 app containing the native Blood policy executable, broker, session launchers and font assets. The build script retrieves the pinned archives if missing, verifies their checksums, and builds offline after that.
+The [clean source build and CI verification guide](docs/source-release.md) explains prerequisites, reproducibility and the public release checklist. The build produces an ad-hoc-signed ARM64 app containing the native Blood policy executable, broker, session launchers and font assets. The build script retrieves the pinned archives if missing, verifies their checksums, and builds offline after that.
 
 For local installation, verify the bundle with `codesign --verify --deep --strict dist/Cell.app`. Quit the existing installed app when convenient, back it up, and copy the new bundle to Applications. Configuration remains in `~/.config/cell/`; new agent data lives in `~/Library/Application Support/Cell/`. See [distribution and local installation](docs/distribution.md) for the verified archive and preserving existing private agent data.
 
@@ -203,6 +203,8 @@ Further documentation: [Session recovery](docs/restore.md) · [Cursor settings](
 
 ## Credits
 
-Built by Synced on Anomaly's [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm). Upstream MIT [licence](LICENSE), [third-party notices](THIRD-PARTY-NOTICES.md), and the Synced Sans [OFL licence](assets/fonts/OFL.txt) are retained.
+Built by Synced on Anomaly's [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm).
+
+Cell's original code, documentation and artwork are released under the [MIT licence](LICENSE), retaining Anomaly's original MIT copyright notice for the Blood-derived work. Blood's [third-party notices](THIRD-PARTY-NOTICES.md) and [Unicode licence](UNICODE-LICENSE.txt) remain in force for the components they cover. The bundled Synced Sans and Synced Sans Mono font software remains separately licensed under [SIL OFL 1.1](assets/fonts/OFL.txt); it is not relicensed under MIT. tmux, OpenSSH, system Python and optional managed AI clients are installed separately under their own terms.
 
 **Cell — your terminal, with AI working alongside you.**

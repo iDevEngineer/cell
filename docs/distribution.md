@@ -79,9 +79,10 @@ The local archive is ad-hoc signed, not Developer ID signed or notarised.
 A Gatekeeper-ready distribution requires the appropriate Developer ID
 certificate, hardened runtime assessment, notarisation, stapling where
 applicable, clean-device launch checks and release-specific checksum.
-No signing credentials are used by the local build. Confirm the upstream MIT
-notices and Unicode licence, the font OFL attribution, and the licence for
-Cell-specific modifications and art before publishing. The pinned prerelease
+No signing credentials are used by the local build. Retain the upstream and
+Cell MIT notices, Unicode licence, third-party notices and separate font OFL
+attribution in every public software release.
+See the [clean-source release checklist](source-release.md). The pinned prerelease
 Blood compiler and macOS agent sandbox remain experimental; documentation
 must not imply production-grade security or complete compatibility without
 further testing. No public artifact is published by these scripts.
