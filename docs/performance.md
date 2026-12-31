@@ -82,3 +82,63 @@ input only. Keep those instrumented runs separate from timing comparison.
 Profiling/building must not overlap other CPU-intensive tests or soak runs.
 A native symbol profile could be followed by separately timed parser/present
 instrumentation if the stripped compiler/runtime symbols remain insufficient.
+
+## Symbol-enabled diagnosis
+
+A separately signed build of the same release-optimised build22 source used
+Blood's `--release --symbols` option. A two-second native wall-clock sample
+resolved 1,243 main-thread stacks. The principal identifiable active paths
+were VT `feed_active` (101 leaf observations), dirty-row
+`SnapshotPageChunk.fill` (76) and scrolling `screen_scroll_up_ext` (33).
+The PTY output-copy path had only 18 inclusive observations; numerous other
+threads were blocked in kernel read/poll or AppKit event waits. These counts
+overlap and are not a CPU utilisation or GPU frame-time measurement.
+
+The evidence points to native VT parsing and dirty-row snapshot construction,
+not a straightforward safe buffer-copy improvement. Retain the proven runtime:
+earlier timing and read-batching experiments did not improve overall
+performance. A future targeted change should distinguish parser-only from
+PTY and presentation workloads, preserve wide/combining characters, alternate
+screen, selection/links, synchronised output and bounded scrollback, and
+repeat paired measurements before adoption. The symbolized profile and raw
+results were retained with the local release evidence.
+
+## Final build 23 comparison
+
+After adding packaging and broker hardening, six complete rotating triplets
+(18 valid samples, zero failures) compared the final signed build 23, the
+exact build 22 signed baseline, and Ghostty 1.4.0 on the same Mac, with the
+same 100 × 30 grid, 10,000 scrollback lines and sustained workloads. The
+build 23 executable was not instrumented or symbolized for this comparison.
+
+| Metric (median) | Cell 23 | Cell 22 | Ghostty |
+|---|---:|---:|---:|
+| Launch to first DSR, ms | 294.1 | 267.6 | 296.4 |
+| Idle terminal-app RSS, MiB | 97.20 | 97.05 | 110.39 |
+| Short plain output, MiB/s | 85.84 | 74.87 | 138.52 |
+| Short ANSI output, MiB/s | 103.62 | 106.72 | 137.87 |
+| Sustained plain, MiB/s | 152.90 | 159.48 | 250.28 |
+| Sustained ANSI, MiB/s | 170.38 | 182.81 | 286.45 |
+| Synthetic PTY roundtrip median, ms | 0.0677 | 0.0566 | 0.0682 |
+| Synthetic PTY roundtrip p95, ms | 0.1104 | 0.1026 | 0.0932 |
+
+Within each triplet, the median relative build 23/build 22 results were:
+startup +7.0% (four of six slower), idle RSS +0.24%, short plain throughput
++14.7% (five of six better), short ANSI throughput +1.2%, sustained plain
+throughput -3.38% (five of six slower; range -27% to +27%), sustained ANSI
++0.09%, and synthetic roundtrip median +14.0% (roughly 0.008 ms paired).
+The absolute launch median shifted by 26.5 ms. These variations and possible
+modest regressions deserve subsequent controlled investigation; they do
+not establish causation or a proven runtime speed gain for build 23.
+The release focuses on security, lifecycle reliability and portability.
+
+Cell 23 retains about 12% lower idle RSS than Ghostty, similar measured launch
+and synthetic median roundtrip times, and a substantial sustained bulk-output
+gap. All six triplets showed lower idle RSS and lower sustained throughput
+for Cell than Ghostty. These observations are not a claim of a fully faster
+terminal or human-perceived input latency.
+
+The final build 23 executable SHA-256 is
+`bd201becf0b199e7a0c29aee44f23013bdb5fe73bfa69b9d2d77d17c11c6e596`.
+Raw individual triplet observations were retained with the release evidence,
+outside the source repo.

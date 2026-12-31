@@ -29,6 +29,16 @@ def checked_data_directory(path):
     return path.resolve()
 
 
+def private_directory(path):
+    """Broker and interactive launchers share the same private state boundary."""
+    path = Path(path)
+    st = path.lstat()
+    if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+        or stat.S_IMODE(st.st_mode) != 0o700):
+        raise ValueError("Cell state and workspace roots must be user-owned directories with mode 0700: " + str(path))
+    return path.resolve()
+
+
 def data_root(home=None):
     """An explicit pointer preserves existing workspaces without copying or moving them."""
     home = Path.home() if home is None else Path(home)

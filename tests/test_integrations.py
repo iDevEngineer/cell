@@ -129,14 +129,17 @@ class ClientArgumentsTests(unittest.TestCase):
     def test_workspace_validation_rejects_traversal_and_symlink(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(LAUNCHER, "DATA_ROOT", pathlib.Path(directory)):
             base = LAUNCHER.DATA_ROOT / "workspaces"
-            base.mkdir()
-            (base / "ok").mkdir()
+            base.mkdir(mode=0o700)
+            (base / "ok").mkdir(mode=0o700)
             (LAUNCHER.DATA_ROOT / "other").mkdir()
             (base / "bad").symlink_to(LAUNCHER.DATA_ROOT / "other")
             self.assertEqual(LAUNCHER.workspace("ok"), (base / "ok").resolve())
             for name in ["../other", "bad", "missing", ".", "a/b", "Upper"]:
                 with self.assertRaises(ValueError):
                     LAUNCHER.workspace(name)
+            base.chmod(0o777)
+            with self.assertRaisesRegex(ValueError, "mode 0700"):
+                LAUNCHER.workspace("ok")
 
     def test_real_stdio_handshake_and_workspace_info(self):
         # Fresh unique managed workspace; workspace_info is read-only and no job is requested.

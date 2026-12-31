@@ -48,8 +48,9 @@ for line in sys.stdin:
     print("ECHO:"+line,flush=True)
 """)
         fake.chmod(0o700)
+        (self.root/"workspaces").mkdir(mode=0o700)
         for name in ("one","two"):
-            (self.root/"workspaces"/name).mkdir(parents=True)
+            (self.root/"workspaces"/name).mkdir(mode=0o700)
         self.children=[]
         self.sock=self.root/".agent-session/server"
         self.env=dict(os.environ, TERM="xterm-256color")
@@ -205,6 +206,15 @@ for line in sys.stdin:
         self.assertNotEqual(self.run_script("attach","codex","../escape").returncode,0)
         (self.root/"workspaces/link").symlink_to(self.root)
         self.assertNotEqual(self.run_script("attach","codex","link").returncode,0)
+        base = self.root/"workspaces"
+        base.chmod(0o777)
+        try:
+            result = self.run_script("start","codex","one")
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn("mode 0700",result.stderr)
+            self.assertFalse(self.sock.exists())
+        finally:
+            base.chmod(0o700)
         self.sock.parent.mkdir(mode=0o755)
         self.assertNotEqual(self.run_script("attach","codex","one").returncode,0)
         self.assertFalse(self.sock.exists())

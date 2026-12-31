@@ -64,7 +64,8 @@ than copying private state or breaking running sessions:
 These are explicit paths, not defaults. Use only the verified old data directory
 and old CLI symlink target. The installer records the canonical directory path
 in a private `~/.config/cell/agent-data-root` file (0600), refusing a different
-existing pointer. It only replaces the local symlink when it resolves to the
+existing pointer. Agent state, job and workspace roots must be owned by the
+user with mode 0700. It only replaces the local symlink when it resolves to the
 specified old executable. The app and new CLI then read the same data; no
 files or running tmux sockets are moved. Keep their original data location
 intact. A running agent's existing MCP connection may still use its old code

@@ -28,6 +28,7 @@ def workspace(name):
     p = base / name
     if base.is_symlink() or p.is_symlink() or not p.is_dir() or p.resolve().parent != base.resolve():
         raise ValueError("Unknown or unsafe workspace. Create it using cell workspace-create NAME.")
+    cell_paths.private_directory(base)
     return p.resolve()
 
 def server_config(name):

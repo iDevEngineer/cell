@@ -31,8 +31,10 @@ class StandalonePackage(unittest.TestCase):
             installer = runtime / "scripts/install-cli.py"
             env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "TMPDIR":str(root)}
             def run(*argv, input=None):
-                return subprocess.run([str(a) for a in argv], cwd=root, env=env, input=input,
-                                      text=True, capture_output=True, check=True, timeout=20).stdout
+                completed = subprocess.run([str(a) for a in argv], cwd=root, env=env, input=input,
+                                           text=True, capture_output=True, timeout=20)
+                self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
+                return completed.stdout
             def data(*argv):
                 return json.loads(run(*argv))
             run("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle)
@@ -49,6 +51,27 @@ class StandalonePackage(unittest.TestCase):
             self.assertEqual(data(cli,"dashboard")["workspaces"][0]["name"],"fresh")
             policy = bundle/"Contents/Helpers/cell-policy"
             self.assertTrue(data(policy,"fresh","/bin/echo","standalone")["allowed"])
+            self.assertTrue((runtime/"bin/cell_guard.py").is_file())
+            # Invoke the real sandbox helper only with a synthetic benign fixture;
+            # no consent dialog, production jobs, agent clients or external SSH.
+            # This verifies the guardian and policy-bearing bundle work after relocation.
+            logs = root/"fixture-logs"; logs.mkdir(mode=0o700)
+            outside = root/"outside"; outside.write_text("Fixture-private-sentinel")
+            fixture = r"""
+import importlib.machinery, importlib.util, json, pathlib, sys
+loader=importlib.machinery.SourceFileLoader("bundled_cell",sys.argv[1])
+spec=importlib.util.spec_from_loader(loader.name,loader)
+cell=importlib.util.module_from_spec(spec); loader.exec_module(cell)
+cwd,logs,outside=map(pathlib.Path,sys.argv[2:])
+ok=cell.run_sandboxed(cwd,["/bin/echo","standalone-guard"],5,logs)
+assert ok["state"]=="completed" and ok["exit_code"]==0
+assert (logs/"stdout.log").read_text()=="standalone-guard\n"
+blocked=cell.run_sandboxed(cwd,["/bin/cat",str(outside)],5,logs)
+assert blocked["exit_code"]!=0 and "Fixture-private-sentinel" not in (logs/"stdout.log").read_text()
+print(json.dumps({"guarded_job":True,"outside_read_denied":True}))
+"""
+            self.assertEqual(data("/usr/bin/python3","-I","-S","-c",fixture,cli,new,logs,outside),
+                             {"guarded_job":True,"outside_read_denied":True})
             self.assertEqual(data(cli,"session","list"),[])
             mcp = runtime / "scripts/integrate-agent-mcp.py"
             requests = [
@@ -69,7 +92,8 @@ class StandalonePackage(unittest.TestCase):
             # its existing CLI symlink. No actual checkout, SSH key or user data is read.
             legacy = root/"existing-data"
             legacy.mkdir(mode=0o700)
-            ws=legacy/"workspaces/old"; ws.mkdir(parents=True,mode=0o700)
+            (legacy/"workspaces").mkdir(mode=0o700)
+            ws=legacy/"workspaces/old"; ws.mkdir(mode=0o700)
             marker=ws/"keep.txt"; marker.write_text("Existing private workspace")
             reg=legacy/".agent-state/ssh-hosts/old"
             for folder in (legacy/".agent-state",reg.parent,reg):
@@ -81,11 +105,13 @@ class StandalonePackage(unittest.TestCase):
                     "fingerprint":"SHA256:"+base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("="),
                     "identity_stamp":[1,2,3,4,5]}
             host=reg/"fixture.json"; host.write_text(json.dumps(record)); host.chmod(0o600)
-            job=legacy/".agent-state/jobs"/("a"*32); job.mkdir(parents=True,mode=0o700)
+            (legacy/".agent-state/jobs").mkdir(mode=0o700)
+            job=legacy/".agent-state/jobs"/("a"*32); job.mkdir(mode=0o700)
             request={"id":"a"*32,"workspace":"old","cwd":str(ws),"argv":["/bin/echo","kept"],"timeout":5,"created":"2026-12-31T00:00:00+00:00"}
             (job/"request.json").write_text(json.dumps(request))
             (job/"status.json").write_text(json.dumps({"state":"completed","updated":request["created"],"exit_code":0}))
             (job/"stdout.log").write_text("kept")
+            for f in job.iterdir(): f.chmod(0o600)
             old=legacy/"bin/cell"; old.parent.mkdir();old.write_text("# previous Cell\n"); old.chmod(0o700)
             link=home/".local/bin/cell";link.unlink();link.symlink_to(old)
             run(installer,"--data-root",legacy,"--replace-owned",old)
@@ -99,7 +125,7 @@ class StandalonePackage(unittest.TestCase):
             self.assertEqual((home/".config/cell/agent-data-root").stat().st_mode & 0o777,0o600)
             self.assertFalse(any(bundle.rglob("__pycache__")))
             run("/usr/bin/codesign","--verify","--deep","--strict",bundle)
-            print("Relocated signed app: fresh workspace, pinned policy, scoped MCP, session list, CLI installation and prior workspace/SSH registry preserved")
+            print("Relocated signed app: fresh workspace, pinned policy, guarded fixture, outside read denied, scoped MCP, session list, CLI installation and prior workspace/job/SSH registry preserved")
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ def checked_workspace(name):
     p = WORKSPACES / name
     if WORKSPACES.is_symlink() or p.is_symlink() or not p.is_dir() or p.resolve().parent != WORKSPACES.resolve():
         raise ValueError("Unknown or unsafe workspace")
+    cell_paths.private_directory(WORKSPACES)
     return p.resolve()
 
 def private_socket():

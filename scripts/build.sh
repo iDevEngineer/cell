@@ -45,9 +45,7 @@ cp assets/fonts/*.ttf assets/fonts/OFL.txt "$app/Contents/Resources/fonts/"
 cp assets/fonts/mono/*.ttf "$app/Contents/Resources/fonts/mono/"
 runtime="$app/Contents/Resources/Cell"
 mkdir -p "$runtime/"{bin,scripts,skills/cell-execution}
-cp bin/cell bin/cell_paths.py bin/cell_ssh.py "$runtime/bin/"
-# The guardian is present in integrated security builds; never copy arbitrary checkout contents.
-if [ -f bin/cell_guard.py ]; then cp bin/cell_guard.py "$runtime/bin/"; fi
+cp bin/cell bin/cell_paths.py bin/cell_ssh.py bin/cell_guard.py "$runtime/bin/"
 cp scripts/{agent-session,agent-session.conf,integrate-agent,integrate-agent-mcp.py,install-cli.py} "$runtime/scripts/"
 cp skills/cell-execution/SKILL.md "$runtime/skills/cell-execution/"
 sips -z 1024 1024 assets/icon.png --out dist/icon.png >/dev/null
