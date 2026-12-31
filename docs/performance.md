@@ -142,3 +142,45 @@ The final build 23 executable SHA-256 is
 `bd201becf0b199e7a0c29aee44f23013bdb5fe73bfa69b9d2d77d17c11c6e596`.
 Raw individual triplet observations were retained with the release evidence,
 outside the source repo.
+
+## Targeted VT optimisation trials (31 December 2026)
+
+Two independent, narrow changes were tested against the exact signed build23
+baseline (`6a37921`) after symbol-enabled profiling identified the VT parser
+and dirty-row snapshot paths. Both were rejected; no experimental runtime
+code was retained.
+
+- **Snapshot ASCII row construction:** accumulated cell validation bits while
+  narrowing bytes, instead of branching on each cell. A native equivalence
+  test covers every row length 0–512, invalid-cell positions, and disallowed
+  bits. Passed; sustained plain throughput fell in all six paired rounds.
+- **Parser printable ASCII scan:** deferred lane bitmask construction for a
+  32-byte SIMD block until a non-printable byte was detected. All 8,192
+  byte/lane combinations and the upstream full state/chunk equivalence test
+  passed. Throughput did not improve consistently and synthetic latency
+  trended worse.
+
+Each trial used six rotating triplets against the signed build23 baseline and
+Ghostty 1.4.0. All **36 timed samples were valid**; no failed or unmatched rounds.
+Same Apple Silicon Mac, 100 × 30 PTY grid, Menlo 13pt, 10,000 scrollback lines
+and 25 sustained repeats as above. Positive throughput deltas and negative
+latency/RSS deltas are favourable. Percentage figures below are median paired
+ratios versus build23, not ratios of independent medians.
+
+| Metric | Snapshot trial | Parser trial |
+|---|---:|---:|
+| Short plain throughput | +1.87% | -4.77% |
+| Short ANSI throughput | -4.94% | -1.62% |
+| Sustained plain throughput | -2.98% (0/6 better) | -0.21% (3/6 better) |
+| Sustained ANSI throughput | -0.05% | +1.08% |
+| Synthetic TUI median response | -8.41% (3/6 better) | +14.35% (1/6 better) |
+| Idle RSS | +0.05% | +0.10% |
+
+These results do not establish a causal performance gain or regressions in
+human-perceptible responsiveness. The measurements are PTY/VT cursor-report
+barriers, not GPU frame-present latency. Raw trial reports, signed executable
+hashes, build/test logs and experimental source were retained in separate
+local evidence, not in the production source tree. All scratch benchmark
+processes exited. Preserve the tested runtime; future work should instrument
+parser-only, snapshot construction and actual frame presentation separately
+before attempting further changes.
