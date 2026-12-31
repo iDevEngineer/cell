@@ -2980,7 +2980,7 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
         v.col("agent_rows", ch_group_box(mut v, pal)) { mut v =>
             ch_settings_toggle(mut v, "headless", pal, "Headless agent sessions", m.cfg.headless_agent_sessions, .ToggleHeadlessAgentSessions)
         }
-        v.text_box("headless_hint", "Start Codex and Claude in the background; attach only when you need to see a session. Approvals still appear.", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+        v.text_box("headless_hint", "Run managed AI agents in the background. Attach to view a session when needed. Approval requests still appear.", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
     }
 }
 

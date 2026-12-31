@@ -1,6 +1,10 @@
-# Codex and Claude Code inside Cell
+# AI agent integrations
 
-Both integrations are local and explicit. Launch an interactive AI session from a Cell-managed project using the helper:
+Cell is model-agnostic. Any installed terminal client can run in a normal Cell shell; a compatible stdio MCP client can use the scoped broker with explicit configuration. The dedicated managed session launcher currently supports Codex CLI and Claude Code. Other clients can use the manual setup below; dedicated launch, attachment and policy injection for other clients are not yet implemented.
+
+## Managed client setup: Codex CLI and Claude Code
+
+Launch an interactive AI session from a Cell-managed project using the helper:
 
 ```sh
 cd ~/Projects/personal/cell
@@ -29,7 +33,7 @@ This is a narrower interface than the unscoped trusted local `cell mcp` transpor
 
 A session cannot create new workspaces, choose another workspace for commands, or read/cancel another workspace's jobs through this scoped MCP interface. Every command request still passes the Blood policy and the broker's native one-time human approval. Command output is untrusted data and must not be interpreted as instructions. Commands run with the existing broker's isolated project directory, clean environment, network denial and Seatbelt sandbox after approval.
 
-This interface is not an OS sandbox for Codex or Claude Code itself: the installed client can have other native tools and model-network access governed by its own settings. Keep AI workspaces non-sensitive, inspect exact commands before approving them, and don't confuse the scoped MCP server with confinement of an independently privileged client.
+This interface is not an OS sandbox for the AI client itself: the installed client can have other native tools and model-network access governed by its own settings. Keep AI workspaces non-sensitive, inspect exact commands before approving them, and don't confuse the scoped MCP server with confinement of an independently privileged client.
 
 ## Verify locally without model calls
 
@@ -39,17 +43,26 @@ This interface is not an OS sandbox for Codex or Claude Code itself: the install
 /usr/bin/python3 -m unittest discover -s tests -p 'test_integrations.py' -v
 ```
 
-The checks use the installed binaries with disposable private configuration directories and a stripped environment. Codex's app-server `mcpServerStatus/list` actually connects to and discovers all five scoped tools. Claude Code's MCP management CLI actually reports the same scoped stdio server connected in a throwaway local configuration. A direct JSON-RPC handshake also verifies tool discovery and the workspace-info tool. No model is called, no job is started, other MCP servers are not loaded, and the user's global configuration is untouched. The unit tests exercise scoped visibility, cross-workspace denial, exact argument preservation and launch configuration. Real client check results on this Mac: Codex CLI 0.180.0 and Claude Code 2.1.332 both passed on 31 December 2026.
+The checks use the installed binaries with disposable private configuration directories and a stripped environment. Codex's app-server `mcpServerStatus/list` actually connects to and discovers the scoped tools. Claude Code's MCP management CLI actually reports the same scoped stdio server connected in a throwaway local configuration. A direct JSON-RPC handshake also verifies tool discovery and the workspace-info tool. No model is called, no job is started, other MCP servers are not loaded, and the user's global configuration is untouched. The unit tests exercise scoped visibility, cross-workspace denial, exact argument preservation and launch configuration. Real client check results on this Mac: Codex CLI 0.180.0 and Claude Code 2.1.332 both passed on 31 December 2026.
 
 Use `--show-config` to inspect the exact per-session launch arguments.
 
 ## Optional existing client setup
 
-If you deliberately choose to configure a trusted client's project file, use the same absolute scoped stdio server path and the selected workspace argument. Do not auto-approve project files from an untrusted checkout. For ordinary use, the launcher is preferred: it does not require editing either client's global settings.
+For a client that supports local stdio MCP, create your workspace with `cell workspace-create example`. In the client's trusted project-level MCP configuration, register a server named `cell` using the following transport (adapt the format to the client's documented configuration schema):
+
+```json
+{
+  "command": "/absolute/path/to/cell/scripts/integrate-agent-mcp.py",
+  "args": ["example"]
+}
+```
+
+Use the actual absolute checkout path and workspace name. The server must run locally on the same Mac, speaks stdio MCP, and exposes only the selected workspace. Prefer the scoped server over the unscoped broker. Confirm that the client discovers the Cell tools and can call `workspace_info` before submitting approved commands. Do not auto-approve project files from an untrusted checkout. For supported managed clients, the launcher is preferred: it does not require editing global client settings. The manual MCP transport is client-neutral; individual third-party clients have not all been tested.
 
 ## Cell-first execution guidance (preferred by default)
 
-Every new Codex or Claude Code session launched through the AI Command Centre (or `scripts/integrate-agent`) receives the same reusable [Cell execution skill](../skills/cell-execution/SKILL.md) automatically. It requires agents to prefer the scoped Cell MCP tools for project commands, call `workspace_info`, submit exact argv, poll the existing job rather than replay it, use output and exit codes, and ask before using a route outside the broker's sandbox. It also explicitly preserves ordinary authorised file editing and the client's own security policy.
+Every new supported managed agent session launched through the AI Command Centre (or `scripts/integrate-agent`) receives the same reusable [Cell execution skill](../skills/cell-execution/SKILL.md) automatically. It requires agents to prefer the scoped Cell MCP tools for project commands, call `workspace_info`, submit exact argv, poll the existing job rather than replay it, use output and exit codes, and ask before using a route outside the broker's sandbox. It also explicitly preserves ordinary authorised file editing and the client's own security policy.
 
 - Codex: the launcher reads the existing effective developer-instructions field for that workspace using the installed client's app-server `config/read`, appends Cell's policy, and supplies the combined value as a per-session configuration override. Existing developer instructions are preserved, project AGENTS files are untouched, and failure to read the existing effective setting prevents an accidental override.
 - Claude Code: the launcher uses its supported append-only system prompt option, retaining its default and project instructions.

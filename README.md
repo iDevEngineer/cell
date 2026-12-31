@@ -19,7 +19,7 @@ Instead of making developers watch every command in a terminal window, Cell lets
 | **Native Blood terminal** | A compiled Apple Silicon terminal with native UI, PTY handling, tabs and split panes. No Electron or embedded web terminal. |
 | **AI Command Centre** | A single view of agent sessions, workspaces, permission requests, running jobs, output and results. |
 | **Headless by default** | Run managed AI sessions in the background without terminal windows repeatedly appearing. |
-| **Persistent agent sessions** | Detach and reconnect to the same running Codex or Claude Code process. |
+| **Persistent agent sessions** | Detach and reconnect to the same running managed AI agent process. |
 | **Human-in-the-loop approvals** | Review the exact requested command, workspace and consequences. Allow that action once or decline it. |
 | **Scoped MCP integration** | Give AI clients a consistent interface for requesting commands, checking results, cancelling jobs and accessing approved remote hosts. |
 | **Managed SSH** | Let agents propose hosts and request individual remote commands using a pinned server identity and a selected local SSH key. |
@@ -38,11 +38,11 @@ Instead of making developers watch every command in a terminal window, Cell lets
 
 ## AI-first development
 
-The AI Command Centre is available from the sparkles button beside the new-tab control. Create or select a dedicated workspace, then start Codex or Claude Code.
+The AI Command Centre is available from the sparkles button beside the new-tab control. Create or select a dedicated workspace, then choose an agent client. Cell is model-agnostic: use any installed terminal client in a normal shell, or connect a compatible MCP client to the workspace-scoped command broker. The built-in managed session launchers have a specific set of supported clients; see [client setup](docs/integrations.md).
 
 ```mermaid
 flowchart LR
-    A["Codex / Claude Code"] --> B["Workspace-scoped MCP"]
+    A["AI agent"] --> B["Workspace-scoped MCP"]
     B --> C["Cell permission request"]
     C -->|"Run once"| D["Local execution or approved SSH"]
     C -->|"Don't allow / timeout"| E["Nothing runs"]
@@ -52,7 +52,7 @@ flowchart LR
 
 ### Agent sessions
 
-**Start Codex** and **Start Claude** launch managed sessions in detached PTYs by default. **Attach Codex** or **Attach Claude** reconnects to the existing process without starting a duplicate. Independent workspaces can run concurrently. Close a terminal tab to detach, or use Ctrl+B then D (lowercase d) inside the session. Quit the AI client itself to stop it.
+Choose **Start** for an available managed client to launch a detached PTY by default. Choose **Attach** for the same client and workspace to reconnect to the existing process without starting a duplicate. Independent workspaces can run concurrently. Close a terminal tab to detach, or use Ctrl+B then D (lowercase d) inside the session. Quit the AI client itself to stop it.
 
 Headless mode can be changed in **Settings → Terminal → AI agent sessions**. Sessions can survive a closed terminal window; they are not guaranteed to survive logout, reboot or server termination.
 
@@ -92,7 +92,7 @@ See [remote SSH workspaces](docs/remote-ssh.md) for the exact configuration, pub
 
 - Apple Silicon Mac, with macOS 15 or later declared in the app bundle. Compatibility is currently verified on the development Mac, not across every macOS release.
 - Build tools: Xcode command-line tools (including Swift), system Python 3 and the pinned Blood toolchain, fetched and checksum-verified by the build script.
-- For managed interactive agent sessions: Homebrew tmux at `/opt/homebrew/bin/tmux`, plus an installed and authenticated Codex CLI or Claude Code client.
+- For managed interactive agent sessions: Homebrew tmux at `/opt/homebrew/bin/tmux`, plus an installed and authenticated client supported by the [managed launchers](docs/integrations.md).
 - Keep a local checkout at `~/Projects/personal/cell` for this alpha. The native application's AI integration currently expects that path and depends on the checkout's broker and compiled policy. This is not yet a standalone distributable app.
 
 ### Build and launch
@@ -121,7 +121,7 @@ Use the GUI or the repository CLI. To install the short `cell` command in `~/.lo
 ./bin/cell history example
 ```
 
-For a headless AI session:
+For a headless AI session, for example using the Codex launcher:
 
 ```sh
 ./bin/cell session start codex example
@@ -132,7 +132,7 @@ For a headless AI session:
 
 ## MCP tools
 
-The preferred integration is a **workspace-scoped local stdio MCP server**, launched automatically for managed Codex and Claude Code sessions. No public network listener or global MCP configuration is required.
+The preferred integration is a **workspace-scoped local stdio MCP server**, launched automatically for supported managed sessions. Other stdio MCP clients can use the same scoped interface through [manual configuration](docs/integrations.md#optional-existing-client-setup). No public network listener or global MCP configuration is required.
 
 | Tool | Purpose |
 | --- | --- |
@@ -182,9 +182,9 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure. No comparative speed claim is made for this release.
 
-**Current local alpha: v0.1.0, build 17.** On 31 December 2026, 229 regression tests passed (184 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the installed Codex and Claude Code clients without model calls.
+**Current local alpha: v0.1.0, build 18.** On 31 December 2026, 230 regression tests passed (185 native terminal tests, 2 Blood policy tests, 43 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the two built-in client integrations without model calls. See the [client-specific verification details](docs/integrations.md#verify-locally-without-model-calls).
 
-To reproduce the standard suite, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
+To reproduce the standard suite and the client-specific integration checks, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
 
 ```sh
 ./scripts/test.sh

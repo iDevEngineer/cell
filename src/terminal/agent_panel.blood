@@ -347,7 +347,7 @@ priv fn bt_draw_agent_panel(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
                                             v.text("session", "${session.workspace} · ${session.client} · ${if session.attached { "Attached" } else { "Detached" }}", ch_text_style(mut v, ch_ink(pal), 12.0, bt_FACE_UI_REGULAR))
                                         }
                                     }
-                                    v.text_box("reconnect", if m.cfg.headless_agent_sessions { "Background sessions do not open tabs. Select a workspace and use Attach to view an existing session." } else { "Close tab/app or Ctrl+B then d to detach. Select a workspace and use its Codex/Claude button to reconnect." }, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                                    v.text_box("reconnect", if m.cfg.headless_agent_sessions { "Background sessions do not open tabs. Select a workspace and use Attach to view an existing session." } else { "Close tab/app or Ctrl+B then d to detach. Select the workspace and agent to reconnect." }, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
                                 }
                                 if !panel.workspace.is_empty() {
                                     v.row("tools", ui.Box { gap: 7.0, align: .Center }) { mut v =>
@@ -400,7 +400,7 @@ priv fn bt_draw_agent_panel(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
                         v.col("jobs", ui.Box { gap: 7.0, pad: ui.Insets.all(10.0), style: v.style(card_style(pal)) }) { mut v =>
                             ch_section_label(mut v, pal, "RECENT AI JOBS")
                             if panel.snapshot.jobs.is_empty() {
-                                v.text("empty", "No jobs yet. Request a command or use Codex / Claude.", ch_text_style(mut v, ch_quiet(pal), 12.0, bt_FACE_UI_REGULAR))
+                                v.text("empty", "No jobs yet. Request a command or connect an AI agent.", ch_text_style(mut v, ch_quiet(pal), 12.0, bt_FACE_UI_REGULAR))
                             }
                             v.scroll("job_list", ui.Box { max_h: 155.0 }) { mut v =>
                                 for i in 0..panel.snapshot.jobs.len() {

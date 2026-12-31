@@ -1,7 +1,7 @@
 # Agent coordination
 
 Use the AI Command Centre to monitor local workspaces. Choose a project, then
-start Codex or Claude Code in a detached session by default and attach only when desired. Each client's own permissions still
+start a supported managed AI client in a detached session by default and attach only when desired. Each client's own permissions still
 apply; Cell's broker is scoped to the selected project and has no network
 access.
 
@@ -10,7 +10,7 @@ access.
   A persistent active-job index is backfilled once on upgrade; subsequent
   refreshes read active status plus at most 100 recent records (metadata-only
   sorting of the history directory; the panel displays at most 40 jobs).
-- The live session list shows attached and detached Codex/Claude sessions.
+- The live session list shows attached and detached managed agent sessions.
   Closing their tab detaches; selecting the project and corresponding client
   reconnects. No model session is created merely by listing active sessions.
 - Each broker command enters a queue. Only one native macOS approval dialog

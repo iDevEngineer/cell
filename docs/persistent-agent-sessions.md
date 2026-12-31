@@ -1,7 +1,7 @@
-# Persistent managed Codex and Claude sessions
+# Persistent managed agent sessions
 
 Explicitly open the AI Command Centre, select a managed workspace, then choose
-**Start Codex** or **Start Claude**. With headless mode enabled (default), the button starts the existing scoped integration launcher in a detached PTY, opening no tab. Repeat starts are idempotent. Select **Attach Codex** or **Attach Claude** to view that same running process. Turn off Settings → Terminal → AI agent sessions → Headless agent sessions for the previous visible start/reconnect behaviour. One live session per workspace/client is allowed;
+the **Start** button for an available managed client. With headless mode enabled (default), the button starts the existing scoped integration launcher in a detached PTY, opening no tab. Repeat starts are idempotent. Select the corresponding **Attach** button to view that same running process. Turn off Settings → Terminal → AI agent sessions → Headless agent sessions for the previous visible start/reconnect behaviour. One live session per workspace/client is allowed;
 different workspaces and different clients run concurrently. Use a separate
 managed workspace for independently editing agents; two clients in one workspace
 share that directory and can conflict.
@@ -20,7 +20,7 @@ share that directory and can conflict.
   recovery of a model's internal state. Do not rely on it for unattended remote
   or production work.
 - Requires the local Homebrew tmux binary at `/opt/homebrew/bin/tmux`. No
-  installation or changes are made to normal tmux, Claude or Codex settings.
+  installation or changes are made to normal tmux or client settings.
   The server uses its own strictly private socket in `.agent-session/`, its own
   committed configuration and no transcript files. It uses standard home-directory
   client authentication/configuration, not inherited workspace-specific token,
@@ -33,7 +33,7 @@ share that directory and can conflict.
   (not commands or terminal output). From the Cell repository:
   `cell session list`, `cell session start codex WORKSPACE` (detached),
   `cell session attach codex WORKSPACE` (existing only),
-  `cell session detach codex WORKSPACE` (replace codex with claude as appropriate).
+  `cell session detach codex WORKSPACE` (the client argument selects a supported launcher).
   The explicit CLI start is always detached; the setting changes the GUI launch preference only. The ordinary command broker already runs in the background and still requires each exact native approval.
 
 ## Verification
@@ -44,7 +44,7 @@ two independent PTYs, verifies workspace scope and the precise same process
 survives abrupt attachment termination then accepts input after reconnection.
 The test checks no input or command is replayed, mode 0700/0600 socket controls,
 and rejection of unsafe workspace names/symlinks and shared state directories.
-It does not contact either model provider or use the user's active sessions.
+It does not contact a model provider or use the user's active sessions.
 
 For an optional real candidate GUI restart (two independent launches using a
 temporary home and inert CLI), run

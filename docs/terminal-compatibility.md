@@ -12,7 +12,7 @@ Checks include:
 - real curses drawing, Vim full-screen editing and Git with the system less pager;
 - scratch Zsh command output and non-zero exit;
 - authenticated local SSH with the expected remote PTY dimensions;
-- real installed Codex and Claude Code version/help commands without credentials or model requests;
+- version/help commands for the installed managed agent clients without credentials or model requests;
 - a final VT query after all the applications, proving the terminal remains responsive.
 
 The test captures pass/fail in a local JSON report. It is not a claim of full terminal protocol parity, keyboard/clipboard/IME correctness, remote-server compatibility, completed AI turns or visual parity with Ghostty. Interactive agent launch/configuration and persistent-session tests are separate. In particular, the test does not use a live AI model or touch existing shell sessions.

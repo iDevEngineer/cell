@@ -1847,3 +1847,33 @@ test "settings divider captures a drag and resizes the actual workspace within s
     }
     }
 }
+
+test "agent guidance is client-neutral while client launch controls stay explicit" {
+    let model = cht_model()
+    model.win_w = 1080.0
+    model.win_h = 980.0
+    model.settings = .Some(BtSettingsPane { tab: .Terminal })
+    let root = ui.key("bt_root")
+    let hint = root.child("bt_main").child("bt_settings_dock").child("card")
+        .child("pane_wrap").child("pane").child("body").child(ch_settings_tab_label(.Terminal))
+        .child("agents").child("headless_hint")
+    let (scene, _) = open_scene(model, 4096, .Dark)
+    defer scene.close()
+    assert node_text_equals(scene, hint, "Run managed AI agents in the background. Attach to view a session when needed. Approval requests still appear.")
+
+    model.settings = .None
+    model.overlay = .AgentJobs
+    model.cfg.headless_agent_sessions = false
+    model.agent_panel.workspace = "demo"
+    model.agent_panel.snapshot = AgentDashboard {
+        workspaces: [AgentWorkspace { name: "demo", path: "/tmp/demo" }],
+        sessions: [AgentSession { workspace: "demo", client: "codex", id: "codex-demo", attached: false, state: "running" }],
+    }
+    let (panel_scene, _) = open_scene(model, 4096, .Dark)
+    defer panel_scene.close()
+    let body = root.child("bt_agent_overlay").child("anchor").child("shadow").child("card").child("body")
+    assert node_text_equals(panel_scene, body.child("projects").child("reconnect"), "Close tab/app or Ctrl+B then d to detach. Select the workspace and agent to reconnect.")
+    assert node_text_equals(panel_scene, body.child("jobs").child("empty"), "No jobs yet. Request a command or connect an AI agent.")
+    assert count_buttons(panel_scene, "Start or reconnect to managed Codex session") == 1
+    assert count_buttons(panel_scene, "Start or reconnect to managed Claude Code session") == 1
+}
