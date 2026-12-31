@@ -157,6 +157,7 @@ priv enum BtConfirmKind {
     CloseWindow,
     QuitApp,
     ImportGhostty,
+    ImportTerminal(BtImportSource),
     ClipboardWrite,
 }
 
@@ -229,6 +230,7 @@ priv enum BtMsg {
     SetQuickPosition(BtQuickPosition),
     StepQuickSize(i32),
     ImportGhostty,
+    ImportTerminal(BtImportSource),
     RevealConfig,
     ReloadConfig,
     PalettePick(u64),
@@ -3162,18 +3164,28 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
                     color: .Some(ch_quiet(pal)), font: ui.Font.sized(13.0, ui.FACE_MONO),
                 }))
             }
-            let stack_import = m.has_ghostty && width < 320.0
-            if stack_import {
-                v.row("import_action", ui.Box { justify: .End }) { mut v =>
-                    draw_small_button(mut v, pal, "Import from Ghostty", "Import Ghostty", .ImportGhostty)
-                }
-            }
             v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                if m.has_ghostty && !stack_import {
-                    draw_small_button(mut v, pal, "Import from Ghostty", "Import Ghostty", .ImportGhostty)
-                }
                 draw_small_button(mut v, pal, "Reload", "Reload Config", .ReloadConfig)
                 draw_small_button(mut v, pal, "Reveal", "Reveal Config", .RevealConfig)
+            }
+        }
+    }
+    v.col("terminal_migration", ui.Box.col(6.0)) { mut v =>
+        ch_section_label(mut v, pal, "Import from another terminal")
+        v.col("migration_card", ui.Box { gap: 8.0, pad: ui.Insets.xy(SETTINGS_ROW_PADDING_PT, 12.0), style: v.style(card_style(pal)) }) { mut v =>
+            v.text_box("help", "Import compatible settings from the existing config. Source files stay unchanged.", .Fill, .Hug, v.style(ui.Style {
+                color: .Some(ch_quiet(pal)), font: ui.Font.sized(13.0, bt_FACE_UI_MEDIUM),
+            }))
+            v.row("alacritty", ui.Box { justify: .End }) { mut v =>
+                draw_small_button(mut v, pal, "Alacritty", "Import Alacritty", .ImportTerminal(.Alacritty))
+            }
+            v.row("wezterm", ui.Box { justify: .End }) { mut v =>
+                draw_small_button(mut v, pal, "WezTerm", "Import WezTerm", .ImportTerminal(.WezTerm))
+            }
+            if m.has_ghostty {
+                v.row("ghostty", ui.Box { justify: .End }) { mut v =>
+                    draw_small_button(mut v, pal, "Ghostty", "Import Ghostty", .ImportGhostty)
+                }
             }
         }
     }
@@ -3550,9 +3562,10 @@ priv fn ch_confirm_detail(kind: BtConfirmKind, running_count: u64, title: str) -
         let path = if fitted.is_empty() { "config.toml" } else { fitted }
         return "Importing from Ghostty replaces “${path}” and saves the original as “${path}.bak”."
     }
+    if kind is .ImportTerminal(_) { return title.clone() }
     let clean = ch_sanitize_title_bounded(title, 512u64)
     match kind {
-        .ImportGhostty => "",
+        .ImportGhostty | .ImportTerminal(_) => "",
         .ClipboardWrite => {
             if clean.is_empty() { return "A terminal program wants to copy text to your clipboard." }
             let preview = ch_truncate_utf8(clean, 96u64)
@@ -3606,6 +3619,7 @@ priv fn confirm_heading(kind: BtConfirmKind) -> str {
         .CloseWindow => "Close window?",
         .QuitApp => "Quit Cell?",
         .ImportGhostty => "Replace existing config?",
+        .ImportTerminal(source) => "Import ${import_label(source)} settings?",
         .ClipboardWrite => "Allow clipboard write?",
     }
 }
@@ -3615,6 +3629,7 @@ priv fn confirm_action(kind: BtConfirmKind) -> (str, ConfirmRole) {
         .QuitApp => ("Quit", .Destroy),
         .ClosePane(_) | .CloseTab(_) | .CloseWindow => ("Close", .Destroy),
         .ImportGhostty => ("Replace", .Proceed),
+        .ImportTerminal(_) => ("Apply import", .Proceed),
         .ClipboardWrite => ("Allow", .Proceed),
     }
 }
@@ -3630,7 +3645,7 @@ priv fn bt_draw_confirm(
     let heading: str = confirm_heading(kind)
     let (action, role): (str, ConfirmRole) = confirm_action(kind)
     let detail = ch_confirm_detail(kind, running_count, title)
-    let card_w = ch_clamp_dim(m.win_w, 348.0)
+    let card_w = ch_clamp_dim(m.win_w, if kind is .ImportTerminal(_) { 540.0 } else { 348.0 })
     let actions_height: f32 = 64.0
     // Longer text scrolls and keeps the buttons on screen.
     let top_pad = ch_overlay_top_pad(m)

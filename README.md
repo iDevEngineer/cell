@@ -40,11 +40,11 @@ Instead of making developers watch every command in a terminal window, Cell lets
 - Configurable quick-terminal edge and size, global shortcut, optional pointer hiding while typing and long-command completion notifications.
 - Window geometry, tabs, split layouts, focus and working directory recovery on normal launches. Layout recovery opens fresh shells; it does not replay previous commands.
 - Ordinary interactive shells and SSH, subject to your usual user permissions. Cell's managed execution policy does not change the behaviour of your personal shell.
-- Import support for Ghostty settings, without modifying the original Ghostty installation.
+- One-time settings migration from Alacritty, WezTerm and Ghostty, without modifying their source configurations.
 
 ![Cell Dark appearance and resizable bottom Settings pane in the native demo](docs/screenshots/settings.png)
 
-See [Cell configuration and Ghostty comparison](docs/configuration.md) and the [native TOML example](config.example.toml).
+See [Cell configuration and migration reference](docs/configuration.md) and the [native TOML example](config.example.toml).
 
 ## AI-first development
 
@@ -187,7 +187,7 @@ Managed local commands use macOS Seatbelt with a deny-by-default profile, a clea
 
 Cell aims to combine native responsiveness with reliable AI workflows, rather than trade safety or terminal correctness for benchmark numbers.
 
-Measure performance on your own Mac using the repeatable benchmark harness. It uses disposable terminal instances and comparable PTY workloads; it does not measure physical input-to-screen latency. Ghostty comparisons require Ghostty to be installed.
+Measure performance on your own Mac using the repeatable benchmark harness. It uses disposable terminal instances and comparable PTY workloads; it does not measure physical input-to-screen latency. Optional cross-terminal benchmark comparisons require the comparison terminal to be installed.
 
 ```sh
 /usr/bin/python3 scripts/benchmark-terminal.py --rounds 3 --cell-app "$PWD/dist/Cell.app"
@@ -207,7 +207,7 @@ To reproduce the standard suite and the client-specific integration checks, buil
 
 ## Current status
 
-Cell is an experimental **alpha**, exploring what an AI-native terminal can be. It is not production-hardened, cross-platform or a complete Ghostty replacement. Public binary distribution is tracked separately on the release page, with verification and platform limitations. Broader terminal compatibility and remaining sustained-output bottlenecks are future work. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
+Cell is an experimental **alpha**, exploring what an AI-native terminal can be. It is not production-hardened or cross-platform. Public binary distribution is tracked separately on the release page, with verification and platform limitations. Broader terminal compatibility and remaining sustained-output bottlenecks are future work. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
 
 Further documentation: [Session recovery](docs/restore.md) · [Cursor settings](docs/cursor-width.md) · [Remote SSH safety](docs/remote-ssh.md).
 

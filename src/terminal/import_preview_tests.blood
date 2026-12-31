@@ -1,0 +1,64 @@
+namespace bterm
+
+test "terminal import preview is read-only, merges explicit fields and backs up existing Cell config" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let dir = ciot_temp_dir("terminal-import-preview")?
+        defer { let _ = ciot_remove_tree(dir) }
+        let cfg_path = cio_join_rel(dir, "cell.toml", '/')
+        let src_path = cio_join_rel(dir, "alacritty.toml", '/')
+        let old = "# original preferences\nfont_size = 14.0\nclipboard_write = \"deny\"\nheadless_agent_sessions = false\n"
+        let src = "[font]\nsize = 18.0\n[window]\nopacity = 0.8\n"
+        std.sys.write_text(cfg_path, old)?
+        std.sys.write_text(src_path, src)?
+        let (cfg, store) = cio_load(cfg_path)
+        let .Ok(preview) = cio_prepare_import(.Alacritty, src_path, store, cfg) else { assert false; return }
+        assert preview.cfg.font_size == 18.0
+        assert preview.cfg.clipboard_write == .Deny
+        assert !preview.cfg.headless_agent_sessions
+        assert import_preview_detail(preview).contains("font_size")
+        assert std.sys.Fs.read_text(cfg_path)? == old
+        assert !cio_path_exists(std.text.concat(cfg_path, ".import-1.bak"))
+        // Source edits after preview never change the applied proposal.
+        std.sys.write_text(src_path, "[font]\nsize = 22.0\n")?
+        let .Ok(next) = cio_apply_import(mut store, cfg, move preview) else { assert false; return }
+        assert next.font_size == 18.0
+        assert next.clipboard_write == .Deny
+        assert std.sys.Fs.read_text(std.text.concat(cfg_path, ".import-1.bak"))? == old
+        assert std.sys.Fs.read_text(src_path)? == "[font]\nsize = 22.0\n"
+        let .Ok(reparsed) = cfg_parse_toml(std.sys.Fs.read_text(cfg_path)?) else { assert false; return }
+        assert reparsed.config == next
+    }
+}
+
+test "terminal import refuses stale on-disk and in-memory changes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let dir = ciot_temp_dir("terminal-import-stale")?
+        defer { let _ = ciot_remove_tree(dir) }
+        let cfg_path = cio_join_rel(dir, "cell.toml", '/')
+        let src_path = cio_join_rel(dir, "alacritty.toml", '/')
+        std.sys.write_text(cfg_path, "font_size = 14.0\n")?
+        std.sys.write_text(src_path, "[font]\nsize = 18.0\n")?
+        let (cfg, store) = cio_load(cfg_path)
+        let .Ok(preview) = cio_prepare_import(.Alacritty, src_path, store, cfg) else { assert false; return }
+        let modified = cfg_clone(cfg)
+        modified.cursor_blink = !modified.cursor_blink
+        assert cio_apply_import(mut store, modified, move preview) is .Err(_)
+        let .Ok(second) = cio_prepare_import(.Alacritty, src_path, store, cfg) else { assert false; return }
+        std.sys.write_text(cfg_path, "font_size = 16.0\n")?
+        assert cio_apply_import(mut store, cfg, move second) is .Err(_)
+        assert std.sys.Fs.read_text(cfg_path)? == "font_size = 16.0\n"
+        assert !cio_path_exists(std.text.concat(cfg_path, ".import-1.bak"))
+    }
+}
+
+test "preview backup paths never overwrite previous backups" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let dir = ciot_temp_dir("terminal-import-backup")?
+        defer { let _ = ciot_remove_tree(dir) }
+        let path = cio_join_rel(dir, "cell.toml", '/')
+        let existing = std.text.concat(path, ".import-1.bak")
+        std.sys.write_text(existing, "prior backup")?
+        assert cio_import_backup_path(path) == .Ok(std.text.concat(path, ".import-2.bak"))
+        assert std.sys.Fs.read_text(existing)? == "prior backup"
+    }
+}
