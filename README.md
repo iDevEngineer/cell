@@ -8,7 +8,7 @@
 
 **v0.1.1 Alpha · Apple Silicon · Blood v0.0.28**
 
-[Releases](https://github.com/iDevEngineer/cell/releases) · [Build from source](#build-and-launch) · [AI integrations](docs/integrations.md) · [Performance](docs/performance.md)
+[Releases](https://github.com/iDevEngineer/cell/releases) · [Homebrew install](#install-with-homebrew) · [Build from source](#build-and-launch) · [AI integrations](docs/integrations.md) · [Performance](docs/performance.md)
 
 Cell is a native macOS terminal from Synced, built on the [Blood programming language](https://github.com/anomalyco/blood) and its MIT-licensed [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm). It combines everyday terminal productivity with a dedicated execution environment for AI-assisted development and infrastructure work.
 
@@ -102,7 +102,17 @@ See [remote SSH workspaces](docs/remote-ssh.md) for the exact configuration, pub
 
 ## Get started
 
-### Requirements
+### Install with Homebrew
+
+On Apple Silicon macOS 15+, install the official project-maintained, signed and notarised build from the [independent Cell tap](https://github.com/iDevEngineer/homebrew-cell):
+
+```sh
+brew install --cask idevengineer/cell/cell
+```
+
+This installs Cell.app only. If a manually installed copy exists, quit and back it up first; do not force an overwrite. For other installation paths or the optional agent CLI, see [distribution](docs/distribution.md). Upgrade with `brew update` followed by `brew upgrade --cask idevengineer/cell/cell`. The tap is independent of Homebrew's official cask catalogue. Ordinary uninstall retains your local Cell data.
+
+### Build requirements
 
 - Apple Silicon Mac, with macOS 15 or later declared in the app bundle. Compatibility is currently verified on the development Mac, not across every macOS release.
 - Build tools: Xcode command-line tools (including Swift), system Python 3 and the pinned Blood toolchain, fetched and checksum-verified by the build script.

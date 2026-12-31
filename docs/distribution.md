@@ -6,6 +6,16 @@ local Python host adapter and scoped MCP, managed-session launchers, the
 execution skill, icon and fonts. It does not include any user data, git
 checkout, compiler, client authentication, SSH key, or agent registry.
 
+## Homebrew distribution
+
+The project-maintained [Cell tap](https://github.com/iDevEngineer/homebrew-cell) pins the exact signed and notarised release archive and SHA-256. It is a third-party Homebrew cask for Apple Silicon macOS 15 or later:
+
+```sh
+brew install --cask idevengineer/cell/cell
+```
+
+Use the fully qualified cask name; do not disable trust or macOS security protections. The cask installs only Cell.app (no privileged installer, Homebrew CLI shim or destructive removal). Quit and retain a rollback copy of any manually installed Cell.app before installing the cask. Use `brew update` and `brew upgrade --cask idevengineer/cell/cell` for future versions; ordinary uninstall leaves Cell settings, workflows and private agent state intact. The optional CLI uses the app's own installer below.
+
 ## Build a local test archive
 
 From a clean source checkout, with Xcode Command Line Tools installed:
