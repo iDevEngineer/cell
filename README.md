@@ -6,11 +6,15 @@
 
 *Built with Blood. Designed for developers. You stay in control.*
 
-**v0.1.0 · Local alpha · Apple Silicon · Blood v0.0.28**
+**v0.1.0 Alpha · Apple Silicon · Blood v0.0.28**
+
+[Releases](https://github.com/iDevEngineer/cell/releases) · [Build from source](#build-and-launch) · [AI integrations](docs/integrations.md) · [Performance](docs/performance.md)
 
 Cell is a native macOS terminal from Synced, built on the [Blood programming language](https://github.com/anomalyco/blood) and its MIT-licensed [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm). It combines everyday terminal productivity with a dedicated execution environment for AI-assisted development and infrastructure work.
 
 Instead of making developers watch every command in a terminal window, Cell lets AI agents work in the background, request permission for specific actions, and return structured results. Open the terminal when you need it, reconnect to a running agent, or review an action without interrupting your desktop.
+
+![Cell terminal with ANSI and Unicode demo content](docs/screenshots/terminal.png)
 
 ## Why Cell?
 
@@ -38,11 +42,17 @@ Instead of making developers watch every command in a terminal window, Cell lets
 - Ordinary interactive shells and SSH, subject to your usual user permissions. Cell's managed execution policy does not change the behaviour of your personal shell.
 - Import support for Ghostty settings, without modifying the original Ghostty installation.
 
+![Cell Dark appearance and resizable bottom Settings pane in the native demo](docs/screenshots/settings.png)
+
 See [Cell configuration and Ghostty comparison](docs/configuration.md) and the [native TOML example](config.example.toml).
 
 ## AI-first development
 
 The AI Command Centre is available from the sparkles button beside the new-tab control. Create or select a dedicated workspace, then choose an agent client. Cell is model-agnostic: use any installed terminal client in a normal shell, or connect a compatible MCP client to the workspace-scoped command broker. The built-in managed session launchers have a specific set of supported clients; see [client setup](docs/integrations.md).
+
+![AI Command Centre with a disposable example project; no live agents are running](docs/screenshots/agent-jobs.png)
+
+Screenshots use the native demo and a synthetic workspace; the agent dashboard is offline in this static render.
 
 ```mermaid
 flowchart LR
@@ -185,7 +195,7 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure and [performance evidence](docs/performance.md) for measured comparison and profiling limitations. No unmeasured speed improvement is claimed.
 
-**Current local alpha: v0.1.0, build 23.** On 31 December 2026, 270 regression tests passed (209 native terminal tests, 4 native macOS host tests, 2 Blood policy tests, 55 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. The build 23 release-quality pass additionally verified concurrent eight-pane output, abrupt native restart, broker crash-safe supervision and a relocated signed standalone package; see [release stability evidence](docs/release-stability.md) and [distribution](docs/distribution.md). The native context menu was exercised on a disposable window, including split placement, read-only state, terminal title saving, Inspector, emulator reset and closing the split. The system AutoFill submenu was observed without selecting or retrieving any credentials. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the two built-in client integrations without model calls. See the [client-specific verification details](docs/integrations.md#verify-locally-without-model-calls).
+**Release alpha: v0.1.0, build 24.** Build 24 passed 273 regression tests (one optional native GUI case is exercised separately). Two last parser/snapshot optimisation experiments produced no consistent throughput gain and were reverted, retaining the tested engine. See [performance evidence](docs/performance.md). The preceding build 23 release-quality verification follows. On 31 December 2026, 270 regression tests passed (209 native terminal tests, 4 native macOS host tests, 2 Blood policy tests, 55 Python tests; the optional native GUI test was separately verified). Ten native terminal compatibility checks and isolated session recovery also passed. The build 23 release-quality pass additionally verified concurrent eight-pane output, abrupt native restart, broker crash-safe supervision and a relocated signed standalone package; see [release stability evidence](docs/release-stability.md) and [distribution](docs/distribution.md). The native context menu was exercised on a disposable window, including split placement, read-only state, terminal title saving, Inspector, emulator reset and closing the split. The system AutoFill submenu was observed without selecting or retrieving any credentials. Verified flows include workspace boundaries, local network denial, permission rejection, exact command execution, persistent session attachment, pinned SSH authentication and remote exit status. Managed MCP was tested with the two built-in client integrations without model calls. See the [client-specific verification details](docs/integrations.md#verify-locally-without-model-calls).
 
 To reproduce the standard suite and the client-specific integration checks, build first, then run from a normal macOS terminal (the sandbox tests cannot be nested inside another restrictive sandbox):
 
@@ -197,7 +207,7 @@ To reproduce the standard suite and the client-specific integration checks, buil
 
 ## Current status
 
-Cell is a working **local alpha**, exploring what an AI-native terminal can be. It is not yet notarised, production-hardened, cross-platform or a complete Ghostty replacement. The key next steps are signing and notarisation for external distribution, broader terminal compatibility and profiling the remaining sustained-output bottlenecks. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
+Cell is an experimental **alpha**, exploring what an AI-native terminal can be. It is not production-hardened, cross-platform or a complete Ghostty replacement. Public binary distribution is tracked separately on the release page, with verification and platform limitations. Broader terminal compatibility and remaining sustained-output bottlenecks are future work. Blood itself is an early-stage language; the source and compiler versions are pinned for reproducibility.
 
 Further documentation: [Session recovery](docs/restore.md) · [Cursor settings](docs/cursor-width.md) · [Remote SSH safety](docs/remote-ssh.md).
 
