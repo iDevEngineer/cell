@@ -2079,7 +2079,7 @@ priv struct BtWin {
     chrome_theme_synced: bool = false,
     last_chrome_dark: bool = true,
     dragging: bool = false,
-    settings_drag_offset: Option<f32> = .None,
+    dock_drag_offset: Option<f32> = .None,
     drag_split: Option<SplitId> = .None,
     drag_dir: SplitDir = SplitDir.Horizontal,
     drag_container_start: f32 = 0.0,
@@ -2830,7 +2830,7 @@ priv fn bt_clear_pending_confirmations_if_overlay(mut app: BtApp, wi: u64) {
 
 priv fn bt_reset_win_capture(mut win: BtWin) needs { ui.WindowHost } {
     win.dragging = false
-    win.settings_drag_offset = .None
+    win.dock_drag_offset = .None
     win.drag_split = .None
     win.bar_press_active = false
     win.chrome_buttons_down = 0u8
@@ -3126,7 +3126,7 @@ priv fn bt_apply_config_all(
 priv fn bt_ws_bounds(m: BtWinModel) -> ui.Rect {
     let bar_h: f32 = bt_chrome_bar_height(m)
     let w: f32 = std.f32.max(1.0, if std.f32.is_finite(m.win_w) { m.win_w } else { 1.0 })
-    let h: f32 = std.f32.max(1.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }) - bar_h - bt_settings_height(m))
+    let h: f32 = std.f32.max(1.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }) - bar_h - bt_dock_height(m))
     ui.Rect { x: 0.0, y: bar_h, w, h }
 }
 
@@ -3166,7 +3166,7 @@ priv fn bt_sync_window_layout(
     } else {
         0.0
     }
-    let win_focused: bool = app.wins[wi].model.is_focused && !app.wins[wi].model.settings_focused
+    let win_focused: bool = app.wins[wi].model.is_focused && !app.wins[wi].model.dock_focused
     let ri: u64 = 0u64
     while ri < res.panes.len() {
         let pr: LyPaneRect = res.panes[ri]
@@ -3350,7 +3350,7 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .PromptMark(mark) => {
-                let focused = app.wins[wi].model.is_focused && !app.wins[wi].model.settings_focused && ly_active_pane(app.wins[wi].model.ws) == .Some(pane_id)
+                let focused = app.wins[wi].model.is_focused && !app.wins[wi].model.dock_focused && ly_active_pane(app.wins[wi].model.ws) == .Some(pane_id)
                 let enabled = app.cfg.shell_integration && app.cfg.command_finish_notifications && !app.is_demo
                 let completed = dm_command_mark(mut app.wins[wi].model.panes[pi].command_finish, mark, now_ns,
                     enabled, focused, app.cfg.command_finish_after_seconds)
@@ -4511,11 +4511,12 @@ priv fn bt_open_settings(mut win: BtWin) needs { ui.WindowHost } {
     bt_clear_win_pointer_state(mut win)
     if win.model.settings is .Some(_) {
         win.model.settings = .None
-        win.model.settings_focused = false
+        win.model.dock_focused = false
     } else {
         win.model.overlay = BtOverlay.None
+        win.model.agent_dock_open = false
         win.model.settings = .Some(BtSettingsPane { tab: .Appearance })
-        win.model.settings_focused = true
+        win.model.dock_focused = true
     }
     win.model.dirty = true
 }
@@ -5077,7 +5078,7 @@ priv fn bt_agent_open_tab(
         return
     }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(ii) {
-        app.wins[ii].model.overlay = .None
+        app.wins[ii].model.dock_focused = false
         app.wins[ii].model.dirty = true
     }
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -5116,10 +5117,6 @@ priv fn bt_agent_refresh_window(mut win: BtWin, now_ns: u64) needs { std.sys.Pro
 
 priv fn bt_agent_action(mut win: BtWin, msg: BtMsg, now_ns: u64) needs { std.sys.Process, ui.WindowHost } {
     match msg {
-        .OpenAgentJobs => {
-            win.model.overlay = .AgentJobs
-            bt_agent_refresh_window(mut win, now_ns)
-        }
         .AgentRefresh => bt_agent_refresh_window(mut win, now_ns),
         .AgentSelectWorkspace(i) => {
             if i < win.model.agent_panel.snapshot.workspaces.len() {
@@ -5216,9 +5213,33 @@ priv fn bt_handle_msg(
         .NewTab => bt_exec_action(mut app, win_id, BtAction.NewTab, mux, now_ns),
         .OpenSettings => bt_exec_action(mut app, win_id, BtAction.OpenSettings, mux, now_ns),
         .OpenPalette => bt_exec_action(mut app, win_id, BtAction.OpenPalette, mux, now_ns),
-        .OpenAgentJobs | .AgentRefresh | .AgentSelectWorkspace(_) | .AgentSelectJob(_) | .AgentNewWorkspace | .AgentNewCommand | .AgentNewSSHHost | .AgentNewSSHCommand | .AgentNewSSHRemove | .AgentRevokeSSHApproval(_) |
+        .OpenAgentJobs | .CloseAgentJobs => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                bt_clear_win_pointer_state(mut app.wins[wi])
+                if app.wins[wi].model.agent_dock_open {
+                    app.wins[wi].model.agent_dock_open = false
+                    app.wins[wi].model.dock_focused = false
+                } else if msg is .OpenAgentJobs && (app.wins[wi].model.overlay is BtOverlay.None) {
+                    app.wins[wi].model.settings = .None
+                    app.wins[wi].model.agent_dock_open = true
+                    app.wins[wi].model.dock_focused = true
+                    bt_agent_refresh_window(mut app.wins[wi], now_ns)
+                }
+                app.wins[wi].model.dirty = true
+                bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+            }
+        }
+        .AgentRefresh | .AgentSelectWorkspace(_) | .AgentSelectJob(_) | .AgentNewWorkspace | .AgentNewCommand | .AgentNewSSHHost | .AgentNewSSHCommand | .AgentNewSSHRemove | .AgentRevokeSSHApproval(_) |
         .AgentStopEdit | .AgentClearDraft | .AgentPasteDraft | .AgentSubmit | .AgentCancel => {
-            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_agent_action(mut app.wins[wi], msg, now_ns) }
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                if app.wins[wi].model.agent_dock_open {
+                    if !app.wins[wi].model.dock_focused {
+                        app.wins[wi].model.dock_focused = true
+                        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+                    }
+                    bt_agent_action(mut app.wins[wi], msg, now_ns)
+                }
+            }
         }
         .AgentHuman => bt_agent_open_tab(mut app, win_id, "", false, mux, now_ns),
         .AgentCodex => bt_agent_start_preferred(mut app, win_id, "codex", mux, now_ns),
@@ -5252,7 +5273,7 @@ priv fn bt_handle_msg(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_win_pointer_state(mut app.wins[wi])
                 app.wins[wi].model.settings = .None
-                app.wins[wi].model.settings_focused = false
+                app.wins[wi].model.dock_focused = false
                 app.wins[wi].model.dirty = true
                 bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             }
@@ -5619,8 +5640,9 @@ priv fn bt_handle_msg(
                     }
                     .ImportGhostty => {
                         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                            app.wins[wi].model.agent_dock_open = false
                             app.wins[wi].model.settings = .Some(BtSettingsPane { tab: .Behavior })
-                            app.wins[wi].model.settings_focused = true
+                            app.wins[wi].model.dock_focused = true
                             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                             app.wins[wi].model.dirty = true
                         }
@@ -5652,8 +5674,9 @@ priv fn bt_handle_msg(
                     match kind {
                         .ImportTerminal(_) => { app.wins[wi].pending_import = .None }
                         .ImportGhostty => {
+                            app.wins[wi].model.agent_dock_open = false
                             app.wins[wi].model.settings = .Some(BtSettingsPane { tab: .Behavior })
-                            app.wins[wi].model.settings_focused = true
+                            app.wins[wi].model.dock_focused = true
                             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                         }
                         .ClipboardWrite => {
@@ -5927,34 +5950,6 @@ priv fn bt_handle_overlay_event(
         app.wins[wi].model.dirty = true
         return
     }
-    if app.wins[wi].model.overlay is .AgentJobs {
-        if ev.kind == ui.engine.EV_KEY {
-            let mods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
-            if ev.a == ui.engine.HOST_KEY_ESCAPE {
-                if app.wins[wi].model.agent_panel.edit is .None {
-                    app.wins[wi].model.overlay = .None
-                } else { app.wins[wi].model.agent_panel.edit = .None }
-            } else if ev.a == ui.engine.HOST_KEY_BACKSPACE {
-                ap_backspace(mut app.wins[wi].model.agent_panel)
-            } else if ev.a == ui.engine.HOST_KEY_ENTER && (ev.mods & ui.engine.MOD_REPEAT) == 0u32 {
-                bt_handle_msg(mut app, win_id, BtMsg.AgentSubmit, mux, now_ns)
-            } else if ev.a == ui.engine.HOST_KEY_SPACE && !mods.ctrl && !mods.alt && !mods.super_key {
-                ap_append(mut app.wins[wi].model.agent_panel, " ")
-            } else if km_match_event_full(app.keymap, ev, app.platform) is .Matched(.Paste) {
-                bt_handle_msg(mut app, win_id, BtMsg.AgentPasteDraft, mux, now_ns)
-            }
-        } else if ev.kind == ui.engine.EV_TEXT {
-            let mods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
-            if !mods.ctrl && !mods.super_key && ev.b > 32i32 && ev.b != 127i32 && ev.b <= 0x10FFFFi32
-                && !(ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32) {
-                ap_append(mut app.wins[wi].model.agent_panel, std.text.from_scalar(ev.b.to_u32()))
-            }
-        } else if ev.kind == ui.engine.EV_COMMIT {
-            ap_append(mut app.wins[wi].model.agent_panel, bt_sanitize_single_line(ime_text, 1600u64))
-        }
-        app.wins[wi].model.dirty = true
-        return
-    }
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
         match km_match_event_full(app.keymap, ev, app.platform) {
             .Matched(action) => {
@@ -6098,19 +6093,19 @@ priv fn bt_sync_tracker_mods(
 }
 
 /// Settings controls live in chrome below the terminal bounds, never inside a PTY.
-priv fn bt_pointer_in_settings(m: BtWinModel, y: f32) -> bool {
-    m.settings is .Some(_) && y >= m.win_h - bt_settings_height(m) && y < m.win_h
+priv fn bt_pointer_in_dock(m: BtWinModel, y: f32) -> bool {
+    bt_dock_open(m) && y >= m.win_h - bt_dock_height(m) && y < m.win_h
 }
 
-priv fn bt_pointer_on_settings_grip(m: BtWinModel, y: f32) -> bool {
-    bt_pointer_in_settings(m, y) && y < m.win_h - bt_settings_height(m) + SETTINGS_GRIP_PT
+priv fn bt_pointer_on_dock_grip(m: BtWinModel, y: f32) -> bool {
+    bt_pointer_in_dock(m, y) && y < m.win_h - bt_dock_height(m) + BT_DOCK_GRIP_PT
 }
 
 /// The inspector is a floating chrome panel, not a PTY input surface.
 priv fn bt_pointer_in_inspector(m: BtWinModel, x: f32, y: f32) -> bool {
     if !m.inspector_open || !(m.overlay is BtOverlay.None) { return false }
     let top = bt_chrome_bar_height(m)
-    let bottom = m.win_h - bt_settings_height(m)
+    let bottom = m.win_h - bt_dock_height(m)
     if m.win_w < BT_INSP_MIN_W_PT || bottom - top < BT_INSP_MIN_H_PT { return false }
     let w = std.f32.min(BT_INSP_WIDTH_PT, m.win_w - BT_INSP_INSET_PT * 2.0)
     x >= m.win_w - w - BT_INSP_INSET_PT && x < m.win_w - BT_INSP_INSET_PT
@@ -6279,20 +6274,20 @@ priv fn bt_handle_host_event(
         }
         return true
     }
-    if app.wins[wi].settings_drag_offset is .Some(offset) {
+    if app.wins[wi].dock_drag_offset is .Some(offset) {
         if ev.kind == ui.engine.EV_MOVE || (ev.kind == ui.engine.EV_UP && bt_is_left_button(ev.mods)) {
             let px = ev.a.to_f32() / 16.0
             let py = ev.b.to_f32() / 16.0
             app.wins[wi].has_ptr = true
             app.wins[wi].pointer_x = px
             app.wins[wi].pointer_y = py
-            let previous = bt_settings_height(app.wins[wi].model)
-            app.wins[wi].model.settings_preferred_height = .Some(app.wins[wi].model.win_h - py + offset)
-            let next = bt_settings_height(app.wins[wi].model)
+            let previous = bt_dock_height(app.wins[wi].model)
+            app.wins[wi].model.dock_preferred_height = .Some(app.wins[wi].model.win_h - py + offset)
+            let next = bt_dock_height(app.wins[wi].model)
             // Retain the clamped height, not a latent out-of-window request.
-            app.wins[wi].model.settings_preferred_height = .Some(next)
+            app.wins[wi].model.dock_preferred_height = .Some(next)
             if ev.kind == ui.engine.EV_UP {
-                app.wins[wi].settings_drag_offset = .None
+                app.wins[wi].dock_drag_offset = .None
             }
             if (next - previous).abs() > 0.01 {
                 bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -6352,7 +6347,11 @@ priv fn bt_handle_host_event(
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
         match km_match_event_full(app.keymap, ev, app.platform) {
             .Matched(action) => {
-                if app.wins[wi].model.settings_focused {
+                if app.wins[wi].model.dock_focused {
+                    if action is .Paste && app.wins[wi].model.agent_dock_open && !(app.wins[wi].model.agent_panel.edit is .None) {
+                        bt_handle_msg(mut app, win_id, BtMsg.AgentPasteDraft, mux, now_ns)
+                        return true
+                    }
                     match action {
                         .OpenSettings | .OpenPalette | .QuitApp | .CloseWindow => {}
                         _ => return true,
@@ -6367,7 +6366,46 @@ priv fn bt_handle_host_event(
             .Unmatched => {}
         }
     }
-    if app.wins[wi].model.settings_focused && app.wins[wi].model.settings is .Some(_) {
+    if app.wins[wi].model.agent_dock_open && app.wins[wi].model.dock_focused
+        && (ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT
+            || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_MODS) {
+        if ev.kind == ui.engine.EV_MODS {
+            bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
+            return false
+        }
+        if ev.kind == ui.engine.EV_KEY {
+            let mods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+            if ev.a == ui.engine.HOST_KEY_ESCAPE {
+                if app.wins[wi].model.agent_panel.edit is .None {
+                    bt_handle_msg(mut app, win_id, BtMsg.CloseAgentJobs, mux, now_ns)
+                } else { app.wins[wi].model.agent_panel.edit = .None }
+            } else if !(app.wins[wi].model.agent_panel.edit is .None) && ev.a == ui.engine.HOST_KEY_BACKSPACE {
+                ap_backspace(mut app.wins[wi].model.agent_panel)
+            } else if !(app.wins[wi].model.agent_panel.edit is .None) && ev.a == ui.engine.HOST_KEY_ENTER && (ev.mods & ui.engine.MOD_REPEAT) == 0u32 {
+                bt_handle_msg(mut app, win_id, BtMsg.AgentSubmit, mux, now_ns)
+            } else if !(app.wins[wi].model.agent_panel.edit is .None) && ev.a == ui.engine.HOST_KEY_SPACE && !mods.ctrl && !mods.alt && !mods.super_key {
+                ap_append(mut app.wins[wi].model.agent_panel, " ")
+            } else if km_match_event_full(app.keymap, ev, app.platform) is .Matched(.Paste) {
+                if !(app.wins[wi].model.agent_panel.edit is .None) { bt_handle_msg(mut app, win_id, BtMsg.AgentPasteDraft, mux, now_ns) }
+            } else if app.wins[wi].model.agent_panel.edit is .None {
+                let px = app.wins[wi].pointer_x
+                let py = app.wins[wi].pointer_y
+                let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
+                bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+            }
+        } else if ev.kind == ui.engine.EV_TEXT {
+            let mods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+            if !mods.ctrl && !mods.super_key && ev.b > 32i32 && ev.b != 127i32 && ev.b <= 0x10FFFFi32
+                && !(ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32) {
+                ap_append(mut app.wins[wi].model.agent_panel, std.text.from_scalar(ev.b.to_u32()))
+            }
+        } else if ev.kind == ui.engine.EV_COMMIT {
+            ap_append(mut app.wins[wi].model.agent_panel, bt_sanitize_single_line(ime_text, 1600u64))
+        }
+        app.wins[wi].model.dirty = true
+        return true
+    }
+    if app.wins[wi].model.dock_focused && app.wins[wi].model.settings is .Some(_) {
         if ev.kind == ui.engine.EV_KEY {
             if ev.a == ui.engine.HOST_KEY_ESCAPE {
                 bt_handle_msg(mut app, win_id, BtMsg.CloseSettings, mux, now_ns)
@@ -6417,6 +6455,12 @@ priv fn bt_handle_host_event(
         }
         return ev.kind != ui.engine.EV_MODS
     }
+    if ev.kind == ui.engine.EV_A11Y_ACTION && bt_dock_open(app.wins[wi].model) {
+        let _ = bt_scene_input(mut app.wins[wi], ev, 0.0, 0.0)
+        app.wins[wi].model.dirty = true
+        bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        return true
+    }
     if ev.kind == ui.engine.EV_DOWN {
         let px: f32 = ev.a.to_f32() / 16.0
         let py: f32 = ev.b.to_f32() / 16.0
@@ -6433,15 +6477,15 @@ priv fn bt_handle_host_event(
             }
             return true
         }
-        let in_settings = bt_pointer_in_settings(app.wins[wi].model, py)
+        let in_dock = bt_pointer_in_dock(app.wins[wi].model, py)
         let in_inspector = bt_pointer_in_inspector(app.wins[wi].model, px, py)
-        if is_left && bt_pointer_on_settings_grip(app.wins[wi].model, py) {
+        if is_left && bt_pointer_on_dock_grip(app.wins[wi].model, py) {
             bt_clear_win_pointer_state(mut app.wins[wi])
-            let dock_top = app.wins[wi].model.win_h - bt_settings_height(app.wins[wi].model)
-            app.wins[wi].settings_drag_offset = .Some(py - dock_top)
+            let dock_top = app.wins[wi].model.win_h - bt_dock_height(app.wins[wi].model)
+            app.wins[wi].dock_drag_offset = .Some(py - dock_top)
             return true
         }
-        if (bar_h > 0.0 && py < bar_h) || in_settings || in_inspector {
+        if (bar_h > 0.0 && py < bar_h) || in_dock || in_inspector {
             if (app.wins[wi].pane_buttons_down & btn_bit) != 0u8 {
                 bt_clear_win_pointer_state(mut app.wins[wi])
             }
@@ -6450,8 +6494,8 @@ priv fn bt_handle_host_event(
                 return true
             }
             app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down & inv_bit
-            if in_settings && !app.wins[wi].model.settings_focused {
-                app.wins[wi].model.settings_focused = true
+            if in_dock && !app.wins[wi].model.dock_focused {
+                app.wins[wi].model.dock_focused = true
                 bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             }
             app.wins[wi].bar_press_active = true
@@ -6461,8 +6505,8 @@ priv fn bt_handle_host_event(
             bt_drain_win_msgs(mut app, win_id, mux, now_ns)
             return true
         }
-        if is_left && app.wins[wi].model.settings_focused {
-            app.wins[wi].model.settings_focused = false
+        if is_left && app.wins[wi].model.dock_focused {
+            app.wins[wi].model.dock_focused = false
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
         }
         if is_left && app.wins[wi].bar_press_active {
@@ -6502,7 +6546,7 @@ priv fn bt_handle_host_event(
                 if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pr.pane) is .Some(pi) {
                     if bt_context_click(app.wins[wi2].model.panes[pi], ev.mods, app.platform) {
                         bt_clear_win_pointer_state(mut app.wins[wi2])
-                        app.wins[wi2].model.settings_focused = false
+                        app.wins[wi2].model.dock_focused = false
                         let flags = bt_context_flags(app.wins[wi2].model, pi)
                         // Swallow the native menu gesture, including a late release.
                         app.wins[wi2].chrome_buttons_down = app.wins[wi2].chrome_buttons_down | btn_bit
@@ -6558,7 +6602,7 @@ priv fn bt_handle_host_event(
                 return true
             }
         }
-        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_pointer_in_settings(app.wins[wi].model, py) || bt_pointer_in_inspector(app.wins[wi].model, px, py)
+        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_pointer_in_dock(app.wins[wi].model, py) || bt_pointer_in_inspector(app.wins[wi].model, px, py)
         let bar_pressed: bool = app.wins[wi].bar_press_active
         if in_bar || bar_pressed || app.wins[wi].last_ptr_in_bar {
             app.wins[wi].last_ptr_in_bar = in_bar
@@ -6642,7 +6686,7 @@ priv fn bt_handle_host_event(
     if ev.kind == ui.engine.EV_SCROLL {
         let px: f32 = app.wins[wi].pointer_x
         let py: f32 = app.wins[wi].pointer_y
-        if app.wins[wi].has_ptr && (bt_pointer_in_settings(app.wins[wi].model, py) || bt_pointer_in_inspector(app.wins[wi].model, px, py)) {
+        if app.wins[wi].has_ptr && (bt_pointer_in_dock(app.wins[wi].model, py) || bt_pointer_in_inspector(app.wins[wi].model, px, py)) {
             let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
             app.wins[wi].model.dirty = true
             bt_drain_win_msgs(mut app, win_id, mux, now_ns)
@@ -6679,7 +6723,7 @@ priv fn bt_handle_host_event(
 priv fn bt_typing_pointer_eligible(win: BtWin) -> bool {
     if !win.model.cfg.mouse_hide_while_typing || win.model.platform != .MacOs
         || !win.model.is_focused || !win.has_ptr || win.dragging
-        || !(win.model.overlay is BtOverlay.None) || !(win.model.settings is .None)
+        || !(win.model.overlay is BtOverlay.None) || bt_dock_open(win.model)
         || win.pane_buttons_down != 0u8 || win.chrome_buttons_down != 0u8
         || bt_pointer_in_inspector(win.model, win.pointer_x, win.pointer_y) {
         return false
@@ -6708,15 +6752,15 @@ priv fn bt_desired_cursor(win: BtWin) -> ui.PointerCursor {
             }
         }
     }
-    if win.settings_drag_offset is .Some(_) {
+    if win.dock_drag_offset is .Some(_) {
         want_cursor = .ResizeNS
     } else if win.dragging {
         want_cursor = if win.drag_dir == .Horizontal { .ResizeEW } else { .ResizeNS }
     } else if win.model.overlay is BtOverlay.None {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
-        if win.pane_buttons_down == 0u8 && win.has_ptr && bt_pointer_on_settings_grip(win.model, win.pointer_y) {
+        if win.pane_buttons_down == 0u8 && win.has_ptr && bt_pointer_on_dock_grip(win.model, win.pointer_y) {
             want_cursor = .ResizeNS
-        } else if !(win.pane_buttons_down == 0u8 && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_pointer_in_settings(win.model, win.pointer_y) || bt_pointer_in_inspector(win.model, win.pointer_x, win.pointer_y))) {
+        } else if !(win.pane_buttons_down == 0u8 && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_pointer_in_dock(win.model, win.pointer_y) || bt_pointer_in_inspector(win.model, win.pointer_x, win.pointer_y))) {
             let bounds: ui.Rect = bt_ws_bounds(win.model)
             let res: LyLayoutResult = ly_compute_rects(win.model.ws, bounds, BT_DIVIDER_PT)
             let hit_div: Option<LyDivider> = if win.pane_buttons_down == 0u8 && win.has_ptr {
@@ -6755,7 +6799,7 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
         return
     }
     let next_ime: DmImeSnap = DmImeSnap {}
-    if win.model.is_focused && !win.model.settings_focused && (win.model.overlay is BtOverlay.None) {
+    if win.model.is_focused && !win.model.dock_focused && (win.model.overlay is BtOverlay.None) {
         if ly_active_pane(win.model.ws) is .Some(pid) {
             if bt_find_pane_idx(win.model.panes.view_of(), pid) is .Some(pi) {
                 let rect: ui.Rect = bt_pane_rect_for(win.model, pid)
@@ -7299,11 +7343,35 @@ priv fn bt_run_headless_demo(
             bt_exec_split(mut app, win_id, SplitDir.Horizontal, mux, now0)
             bt_exec_split(mut app, win_id, SplitDir.Vertical, mux, now0)
             bt_sync_window_layout(mut app, win_id, mux, now0, true)
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                let _ = ly_rename_tab(mut app.wins[wi].model.ws, 0u64, .Some("acme-dashboard"))
+                let geometry = ly_compute_rects(app.wins[wi].model.ws, bt_ws_bounds(app.wins[wi].model), BT_DIVIDER_PT)
+                for i in 0..geometry.panes.len() {
+                    if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), geometry.panes[i].pane) is .Some(pi) {
+                        let sample = if i == 0u64 {
+                            "\x1b[2J\x1b[H\x1b[36m~/projects/acme-dashboard\x1b[0m\r\n\r\n$ git status --short\r\n M src/dashboard.ts\r\n M src/dashboard.test.ts\r\n\r\n$ git diff --stat\r\n src/dashboard.ts      | 24 +++++++++\r\n src/dashboard.test.ts | 12 ++++\r\n 2 files changed\r\n\r\n$ "
+                        } else if i == 1u64 {
+                            "\x1b[2J\x1b[H\x1b[36mTests\x1b[0m\r\n\r\n$ npm test\r\n\x1b[32mPASS\x1b[0m dashboard.test.ts\r\n\x1b[32mPASS\x1b[0m auth.test.ts\r\n\r\n18 passed, 18 total\r\n1.28 seconds\r\n\r\n$ "
+                        } else {
+                            "\x1b[2J\x1b[H\x1b[36mDevelopment server\x1b[0m\r\n\r\n$ npm run dev\r\n\x1b[32mReady\x1b[0m in 312 ms\r\nLocal: http://localhost:3000\r\n\r\n\x1b[32m200\x1b[0m GET /dashboard   42 ms\r\n\x1b[32m200\x1b[0m GET /api/health   8 ms"
+                        }
+                        let actions: Vec<ui.terminal.PaneAction> = []
+                        dm_feed_text(mut app.wins[wi].model.panes[pi].state, sample, now0, mut actions)
+                    }
+                }
+            }
         }
         .AgentJobs => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                app.wins[wi].model.overlay = .AgentJobs
-                bt_agent_refresh_window(mut app.wins[wi], now0)
+                app.wins[wi].model.agent_dock_open = true
+                app.wins[wi].model.dock_focused = true
+                app.wins[wi].model.agent_panel = ap_demo_panel()
+                let _ = ly_rename_tab(mut app.wins[wi].model.ws, 0u64, .Some("acme-dashboard"))
+                bt_sync_window_layout(mut app, win_id, mux, now0, true)
+                if app.wins[wi].model.panes.len() > 0u64 {
+                    let actions: Vec<ui.terminal.PaneAction> = []
+                    dm_feed_text(mut app.wins[wi].model.panes[0u64].state, "\x1b[2J\x1b[H\x1b[36m~/projects/acme-dashboard\x1b[0m  \x1b[32mmain\x1b[0m\r\n\r\n$ git status --short\r\n M src/dashboard.ts\r\n M src/dashboard.test.ts\r\n\r\n\x1b[32m✓\x1b[0m 18 tests passed · awaiting build approval\r\n\r\n$ ", now0, mut actions)
+                }
             }
         }
         .Typography => {
@@ -7452,7 +7520,7 @@ priv fn bt_run_app_inner(
         }
         bt_tick_windows(mut app, mux, post_ns)
         for i in 0..app.wins.len() {
-            if app.wins[i].model.overlay is .AgentJobs && dm_elapsed_ns(app.wins[i].model.agent_panel.last_poll_ns, post_ns) >= 1_200_000_000u64 {
+            if app.wins[i].model.agent_dock_open && dm_elapsed_ns(app.wins[i].model.agent_panel.last_poll_ns, post_ns) >= 1_200_000_000u64 {
                 bt_agent_refresh_window(mut app.wins[i], post_ns)
             }
         }

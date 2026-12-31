@@ -48,7 +48,7 @@ See [Cell configuration and migration reference](docs/configuration.md) and the 
 
 ## AI-first development
 
-The AI Command Centre is available from the sparkles button beside the new-tab control. Create or select a dedicated workspace, then choose an agent client. Cell is model-agnostic: use any installed terminal client in a normal shell, or connect a compatible MCP client to the workspace-scoped command broker. The built-in managed session launchers have a specific set of supported clients; see [client setup](docs/integrations.md).
+The AI Command Centre is available from the sparkles button beside the new-tab control. It opens as a non-modal bottom pane: drag the divider to resize it, click the visible terminal to keep working, or use the sparkles button again to close. Wide windows show workspaces and jobs side by side. Create or select a dedicated workspace, then choose an agent client. Cell is model-agnostic: use any installed terminal client in a normal shell, or connect a compatible MCP client to the workspace-scoped command broker. The built-in managed session launchers have a specific set of supported clients; see [client setup](docs/integrations.md).
 
 ![AI Command Centre with a disposable example project; no live agents are running](docs/screenshots/agent-jobs.png)
 

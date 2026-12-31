@@ -2115,7 +2115,7 @@ test "headless agent action dispatches exact detached start without opening a ta
         app.cfg.headless_agent_sessions = true
         app.wins[0u64].model.home = "/scratch/home"
         app.wins[0u64].model.cfg = cfg_clone(app.cfg)
-        app.wins[0u64].model.overlay = .AgentJobs
+        app.wins[0u64].model.agent_dock_open = true
         app.wins[0u64].model.agent_panel.workspace = "demo"
         app.wins[0u64].model.agent_panel.snapshot.workspaces = [AgentWorkspace { name: "demo", path: "/scratch/workspaces/demo" }]
         let tabs = app.wins[0u64].model.ws.tabs.len()
@@ -2127,7 +2127,7 @@ test "headless agent action dispatches exact detached start without opening a ta
         assert app.wins.len() == 1u64
         assert app.wins[0u64].model.ws.tabs.len() == tabs
         assert app.wins[0u64].model.panes.len() == panes
-        assert app.wins[0u64].model.overlay is .AgentJobs
+        assert app.wins[0u64].model.agent_dock_open
         assert app.wins[0u64].model.agent_panel.snapshot.sessions.len() == 1u64
         assert !app.wins[0u64].model.agent_panel.snapshot.sessions[0u64].attached
     }
@@ -2197,7 +2197,7 @@ test "typing hides pointer only over a focused terminal and motion or blur resto
         assert !app.wins[0u64].pointer_hidden_while_typing
         assert bt_desired_cursor(app.wins[0u64]) != .Hidden
         app.wins[0u64].model.is_focused = true
-        app.wins[0u64].model.settings_focused = true
+        app.wins[0u64].model.dock_focused = true
         app.wins[0u64].model.settings = .Some(BtSettingsPane { tab: .Typography })
         bt_forward_ev_to_pane(mut app, 1u64, pid, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, 65i32), 100.0, 200.0, "", mux, 5u64)
         assert !app.wins[0u64].pointer_hidden_while_typing
@@ -2415,6 +2415,62 @@ test "Cell rename field prefills the full current title selects it and preserves
         bt_rename_append(mut app.wins[0u64], "Pane")
         bt_handle_msg(mut app, 1u64, .RenameSave, mux, 0u64)
         assert app.wins[0u64].model.panes[0u64].custom_title == .Some("Pane")
+    }
+    }
+}
+
+test "AI Command Centre dock toggle drag and focus route draft input away from PTY" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let win_id = app.wins[0u64].model.win_id
+        let full = bt_ws_bounds(app.wins[0u64].model).h
+        bt_handle_msg(mut app, win_id, .OpenAgentJobs, mux, 1u64)
+        assert app.wins[0u64].model.agent_dock_open && app.wins[0u64].model.dock_focused
+        assert app.wins[0u64].model.overlay is .None
+        assert app.wins[0u64].model.settings is .None
+        let initial = bt_dock_height(app.wins[0u64].model)
+        assert initial > 0.0 && bt_ws_bounds(app.wins[0u64].model).h < full
+        bt_handle_msg(mut app, win_id, .AgentNewWorkspace, mux, 2u64)
+        assert bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_TEXT, 0, 0, 100), "", mux, 3u64)
+        assert app.wins[0u64].model.agent_panel.draft_name == "d"
+        // Resizing captures pointer exclusively in the divider, never the PTY.
+        let y = bt_pt_to_fx(app.wins[0u64].model.win_h - initial + 5.0)
+        let x = 100i32 * 16i32
+        let _ = bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_MOVE, 0, x, y), "", mux, 4u64)
+        assert bt_desired_cursor(app.wins[0u64]) == .ResizeNS
+        assert bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_DOWN, 0, x, y), "", mux, 5u64)
+        assert app.wins[0u64].dock_drag_offset is .Some(_)
+        assert app.wins[0u64].pane_buttons_down == 0u8
+        assert bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_MOVE, 0, x, y - 800), "", mux, 6u64)
+        assert bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_UP, 0, x, y - 800), "", mux, 7u64)
+        assert app.wins[0u64].dock_drag_offset is .None
+        let resized = bt_dock_height(app.wins[0u64].model)
+        assert (resized - initial - 50.0).abs() < 0.1
+        // Click the still-visible terminal to keep working with dock open.
+        assert bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_DOWN, 0, x, 100i32 * 16i32), "", mux, 8u64)
+        let _ = bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_UP, 0, x, 100i32 * 16i32), "", mux, 9u64)
+        assert !app.wins[0u64].model.dock_focused && app.wins[0u64].model.agent_dock_open
+        let _ = bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_TEXT, 0, 0, 120), "", mux, 10u64)
+        assert app.wins[0u64].model.agent_panel.draft_name == "d"
+        // Keyboard focus can return; Escape cancels the draft, then closes the dock.
+        app.wins[0u64].model.dock_focused = true
+        assert bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ESCAPE, 0), "", mux, 11u64)
+        assert app.wins[0u64].model.agent_panel.edit is .None && app.wins[0u64].model.agent_dock_open
+        assert bt_handle_host_event(mut app, win_id, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ESCAPE, 0), "", mux, 12u64)
+        assert !app.wins[0u64].model.agent_dock_open && !app.wins[0u64].model.dock_focused
+        assert bt_ws_bounds(app.wins[0u64].model).h == full
+        bt_handle_msg(mut app, win_id, .OpenAgentJobs, mux, 13u64)
+        assert bt_dock_height(app.wins[0u64].model) == resized
+        bt_handle_msg(mut app, win_id, .OpenSettings, mux, 14u64)
+        assert !app.wins[0u64].model.agent_dock_open && app.wins[0u64].model.settings is .Some(_)
+        bt_handle_msg(mut app, win_id, .OpenAgentJobs, mux, 15u64)
+        assert app.wins[0u64].model.agent_dock_open && app.wins[0u64].model.settings is .None
+        bt_handle_msg(mut app, win_id, .OpenAgentJobs, mux, 16u64)
+        assert !bt_dock_open(app.wins[0u64].model)
     }
     }
 }

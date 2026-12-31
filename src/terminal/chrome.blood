@@ -164,7 +164,6 @@ priv enum BtConfirmKind {
 @derive(Eq, Show)
 priv enum BtOverlay {
     None,
-    AgentJobs,
     RenameTab { tab: TabId, initial: str, was_automatic: bool, pane: Option<PaneId> = .None },
     Palette { query: str, selected: u64 },
     Confirm { kind: BtConfirmKind, running_count: u64, title: str, native_alert: Option<ui.AlertId> = .None },
@@ -177,6 +176,7 @@ priv enum BtMsg {
     OpenSettings,
     OpenPalette,
     OpenAgentJobs,
+    CloseAgentJobs,
     AgentRefresh,
     AgentSelectWorkspace(u64),
     AgentSelectJob(u64),
@@ -291,9 +291,10 @@ priv struct BtWinModel {
     platform: ui.terminal.HostPlatform,
     overlay: BtOverlay,
     settings: Option<BtSettingsPane> = .None,
-    settings_focused: bool = false,
+    agent_dock_open: bool = false,
+    dock_focused: bool = false,
     inspector_open: bool = false,
-    settings_preferred_height: Option<f32> = .None,
+    dock_preferred_height: Option<f32> = .None,
     palette_entries: Vec<BtPaletteEntry>,
     palette_filtered: Vec<u64>,
     config_error: str,
@@ -388,12 +389,11 @@ priv fn bt_win_titlebar_hit_rects(m: BtWinModel, scene: ui.Scene<BtMsg>) -> (f32
             }
             (bar_h, move rects)
         }
-        .Palette { .. } | .Confirm { .. } | .AgentJobs | .RenameTab { .. } => {
+        .Palette { .. } | .Confirm { .. } | .RenameTab { .. } => {
             let drag_h = BT_WIN_CAPTION_H_PT
             let ov_key: str = match m.overlay {
                 .Palette { .. } => "bt_pal_overlay",
                 .Confirm { .. } => "bt_cfm_overlay",
-                .AgentJobs => "bt_agent_overlay",
                 .RenameTab { .. } => "bt_rename_overlay",
                 .None => "",
             }
@@ -1201,7 +1201,7 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
     }) { mut v =>
         ch_bar_button(mut v, "new_tab", pal, "plus", "New Tab", .NewTab, size, 12.5, face, ink)
         if bar.actions_width >= 2.0 * bar.pill_height {
-            ch_bar_button(mut v, "agent_jobs", pal, "sparkles", "AI Jobs", .OpenAgentJobs, size, 12.5, face, ink)
+            ch_bar_button(mut v, "agent_jobs", pal, "sparkles", "AI Command Centre", .OpenAgentJobs, size, 12.5, face, ink)
         }
         if !bar.compact {
             ch_bar_button(mut v, "command_palette", pal, "command", "Command Palette", .OpenPalette, size, 12.5, face, ink)
@@ -3475,23 +3475,38 @@ priv fn ch_settings_body(
     }
 }
 
-priv const SETTINGS_GRIP_PT: f32 = 10.0
+priv const BT_DOCK_GRIP_PT: f32 = 10.0
 
-/// Height reserved by the settings dock, with room left for a working terminal.
-priv fn bt_settings_height(m: BtWinModel) -> f32 {
-    if m.settings is .None || !std.f32.is_finite(m.win_h) { return 0.0 }
+/// Height reserved by either bottom dock, with room left for a working terminal.
+priv fn bt_dock_open(m: BtWinModel) -> bool { m.agent_dock_open || (m.settings is .Some(_)) }
+
+priv fn bt_dock_height(m: BtWinModel) -> f32 {
+    if !bt_dock_open(m) || !std.f32.is_finite(m.win_h) { return 0.0 }
     let available = std.f32.max(0.0, m.win_h - bt_chrome_bar_height(m))
     // On very small windows keep the compact header reachable, without covering
     // the terminal. Large windows have room for the entire settings body.
     let reserve = std.f32.min(120.0, available * 0.30)
     let default_h = std.f32.min(550.0, std.f32.max(340.0, available * 0.60))
-    let preferred = m.settings_preferred_height ?? default_h
+    let preferred = m.dock_preferred_height ?? default_h
     std.f32.max(0.0, std.f32.min(std.f32.max(160.0, preferred), available - reserve))
+}
+
+priv fn bt_draw_dock_grip(pal: ChPalette, grip_h: f32, mut v: ui.View<BtMsg>) {
+    v.row("dock_divider", ui.Box {
+        h: .Fixed { pt: grip_h }, w: .Fill, align: .Center, justify: .Center,
+        style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.10)) }),
+    }) { mut v =>
+        v.rect("grip", ui.Box {
+            w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 3.0 },
+            style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.65)), corners: .Squircle, radius: 2.0 }),
+        })
+        v.decorative()
+    }
 }
 
 priv fn bt_draw_settings(m: BtWinModel, pal: ChPalette, tab: BtSettingsTab, dock_h: f32, mut v: ui.View<BtMsg>) {
     let inner_width = std.f32.max(1.0, m.win_w)
-    let grip_h = std.f32.min(SETTINGS_GRIP_PT, dock_h)
+    let grip_h = std.f32.min(BT_DOCK_GRIP_PT, dock_h)
     let inner_height = std.f32.max(1.0, dock_h - grip_h)
     let use_sidebar = inner_width >= SETTINGS_SIDEBAR_MIN_WIDTH_PT && inner_height >= SETTINGS_SIDEBAR_MIN_HEIGHT_PT
     let side_base = sidebar_fill(pal)
@@ -3499,16 +3514,7 @@ priv fn bt_draw_settings(m: BtWinModel, pal: ChPalette, tab: BtSettingsTab, dock
         h: .Fixed { pt: dock_h }, w: .Fill,
         style: v.style(ui.Style { bg: .Some(side_base), clip_children: true }),
     }) { mut v =>
-        v.row("dock_divider", ui.Box {
-            h: .Fixed { pt: grip_h }, w: .Fill, align: .Center, justify: .Center,
-            style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.10)) }),
-        }) { mut v =>
-            v.rect("grip", ui.Box {
-                w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 3.0 },
-                style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.65)), corners: .Squircle, radius: 2.0 }),
-            })
-            v.decorative()
-        }
+        bt_draw_dock_grip(pal, grip_h, mut v)
         if use_sidebar {
             let pane_w = inner_width - SETTINGS_SIDEBAR_WIDTH_PT - SETTINGS_PANE_INSET_PT
             let width = std.f32.max(1.0, pane_w - 2.0 * SETTINGS_BODY_PADDING_PT)
@@ -3735,8 +3741,8 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
     }
     let bar_h: f32 = bt_chrome_bar_height(m)
     let avail_w: f32 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 { m.win_w } else { 0.0 }
-    let settings_h = bt_settings_height(m)
-    let avail_h: f32 = if std.f32.is_finite(m.win_h) && m.win_h > bar_h { std.f32.max(0.0, m.win_h - bar_h - settings_h) } else { 0.0 }
+    let dock_h = bt_dock_height(m)
+    let avail_h: f32 = if std.f32.is_finite(m.win_h) && m.win_h > bar_h { std.f32.max(0.0, m.win_h - bar_h - dock_h) } else { 0.0 }
     // Translucent regions paint their own ground. Filling the root too would double its opacity.
     let root_background: Option<ui.Color> = if pal.translucent { .None } else { .Some(ch_bg(pal, 1.0)) }
     v.stack("bt_root", ui.Box { style: v.style(ui.Style { bg: root_background, clip_children: true }), w: .Fill, h: .Fill }) { mut v =>
@@ -3763,7 +3769,9 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 }
             }
             if m.settings is .Some(settings) {
-                bt_draw_settings(m, pal, settings.tab, settings_h, mut v)
+                bt_draw_settings(m, pal, settings.tab, dock_h, mut v)
+            } else if m.agent_dock_open {
+                bt_draw_agent_panel(m, pal, dock_h, mut v)
             }
         }
         if m.inspector_open && (m.overlay is BtOverlay.None) {
@@ -3771,14 +3779,13 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 if bt_find_pane_idx(m.panes.view_of(), pid) is .Some(pi) {
                     let snap = bt_inspect_capture(m.panes[pi].state.term, m.theme, m.cfg.theme,
                         "", ly_pane_raw(pid), m.ws.tabs.len(), ly_pane_count(m.ws.tabs[m.ws.active]), m.panes[pi].is_remote)
-                    bt_draw_inspector(snap, pal, m.win_w, m.win_h - settings_h, bar_h, mut v)
+                    bt_draw_inspector(snap, pal, m.win_w, m.win_h - dock_h, bar_h, mut v)
                 }
             }
         }
         bt_draw_toasts(m, pal, bar_h, mut v)
         match m.overlay {
             .None => {}
-            .AgentJobs => bt_draw_agent_panel(m, pal, mut v),
             .RenameTab { pane, .. } => bt_draw_rename(m, pal, pane, mut v),
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Confirm { kind, running_count, title, native_alert } => {
