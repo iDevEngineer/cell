@@ -1,0 +1,114 @@
+namespace bterm
+
+priv fn cm_begin(mut state: DmCommandFinish, now: u64, enabled: bool) {
+    assert dm_command_mark(mut state, .PromptStart, 0u64, enabled, true, 30u64) is .None
+    assert dm_command_mark(mut state, .CommandStart, 10u64, enabled, true, 30u64) is .None
+    assert dm_command_mark(mut state, .CommandExecuted, now, enabled, true, 30u64) is .None
+}
+
+test "command finish measures execution not typing and exact threshold" {
+    let state = DmCommandFinish {}
+    let start = 50_000_000_000u64
+    cm_begin(mut state, start, true)
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, start + 29_999_999_999u64, true, false, 30u64) is .None
+    cm_begin(mut state, start, true)
+    let done = dm_command_mark(mut state, .CommandEnd { exit_code: .Some(7i32) }, start + 30_123_000_000u64, true, false, 30u64)
+    assert done == .Some(DmCommandDone { elapsed_ns: 30_123_000_000u64, exit_code: 7i32 })
+    assert dm_command_finish_body(DmCommandDone { elapsed_ns: 30_123_000_000u64, exit_code: 7i32 }) == "Failed in 30.123s (exit 7)."
+    assert dm_command_finish_body(DmCommandDone { elapsed_ns: 30_001_000_000u64, exit_code: 0i32 }) == "Succeeded in 30.001s (exit 0)."
+}
+
+test "command finish suppresses focused disabled short unknown and replayed marks" {
+    let state = DmCommandFinish {}
+    let finish = 60_000_000_000u64
+    // Restored output and an unpaired exit are not a completion.
+    assert dm_command_mark(mut state, .CommandExecuted, 1u64, true, false, 30u64) is .None
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, finish, true, false, 30u64) is .None
+    cm_begin(mut state, 1u64, true)
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, finish, true, true, 30u64) is .None
+    // Later focus loss cannot replay an already consumed finish.
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, finish + 1u64, true, false, 30u64) is .None
+    cm_begin(mut state, 1u64, false)
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, finish, true, false, 30u64) is .None
+    cm_begin(mut state, 1u64, true)
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .None }, finish, true, false, 30u64) is .None
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, finish + 1u64, true, false, 30u64) is .None
+    cm_begin(mut state, 70_000_000_000u64, true)
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(1i32) }, finish, true, false, 30u64) is .None
+}
+
+test "command finish repeated C and D markers notify at most once; fresh cycle works" {
+    let state = DmCommandFinish {}
+    cm_begin(mut state, 0u64, true)
+    assert dm_command_mark(mut state, .CommandExecuted, 29_000_000_000u64, true, false, 30u64) is .None
+    let end = 30_000_000_000u64
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, end, true, false, 30u64) == .Some(DmCommandDone { elapsed_ns: end, exit_code: 0i32 })
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, end + 1u64, true, false, 30u64) is .None
+    cm_begin(mut state, 10_000_000_000u64, true)
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(2i32) }, end, true, false, 5u64) == .Some(DmCommandDone { elapsed_ns: 20_000_000_000u64, exit_code: 2i32 })
+}
+
+test "command finish receives typed real OSC 133 marks from the terminal feed, never plain output" {
+    let pane = ui.terminal.PaneState.new(4u64, 40u64, .Dark)
+    let state = DmCommandFinish {}
+    let actions: Vec<ui.terminal.PaneAction> = []
+    pane.feed("133;A 133;B 133;C 133;D;0", 0u64, mut actions)
+    for act in move actions {
+        assert !(act is .PromptMark(_))
+    }
+    let live: Vec<ui.terminal.PaneAction> = []
+    pane.feed("\x1b]133;A\x07$ \x1b]133;B\x07example\r\n\x1b]133;C\x07", 1u64, mut live)
+    let marks = 0u64
+    for act in move live {
+        if act is .PromptMark(mark) {
+            marks += 1u64
+            assert dm_command_mark(mut state, mark, 1u64, true, true, 30u64) is .None
+        }
+    }
+    assert marks == 3u64
+    let finished: Vec<ui.terminal.PaneAction> = []
+    pane.feed("\x1b]133;D;19\x07\x1b]133;A\x07", 31_000_000_001u64, mut finished)
+    let notifications = 0u64
+    for act in move finished {
+        if act is .PromptMark(mark) {
+            if dm_command_mark(mut state, mark, 31_000_000_001u64, true, false, 30u64) is .Some(done) {
+                notifications += 1u64
+                assert done == DmCommandDone { elapsed_ns: 31_000_000_000u64, exit_code: 19i32 }
+            }
+        }
+    }
+    assert notifications == 1u64
+}
+
+test "command notification settings parse clamp clone and render" {
+    let def = cfg_default()
+    assert !def.command_finish_notifications
+    assert def.command_finish_after_seconds == 30u64
+    let .Ok(parsed) = cfg_parse_toml("command_finish_notifications = true\ncommand_finish_after_seconds = 45\n") else { assert false; return }
+    assert parsed.warnings.is_empty()
+    assert parsed.config.command_finish_notifications
+    assert parsed.config.command_finish_after_seconds == 45u64
+    let .Ok(roundtrip) = cfg_parse_toml(cfg_render_toml(parsed.config)) else { assert false; return }
+    assert roundtrip.config == parsed.config
+    assert cfg_clone(parsed.config) == parsed.config
+    let .Ok(low) = cfg_parse_toml("command_finish_after_seconds = -1\n") else { assert false; return }
+    assert low.config.command_finish_after_seconds == 5u64
+    assert !low.warnings.is_empty()
+    let .Ok(high) = cfg_parse_toml("command_finish_after_seconds = 5000\n") else { assert false; return }
+    assert high.config.command_finish_after_seconds == 3600u64
+    assert !high.warnings.is_empty()
+    assert dm_step_finish_seconds(5u64,-1i32) == 5u64
+    assert dm_step_finish_seconds(3600u64,1i32) == 3600u64
+    assert dm_step_finish_seconds(30u64,1i32) == 35u64
+}
+
+test "command finish enable applies at visible prompt and disable disarms running command" {
+    let state = DmCommandFinish {}
+    assert dm_command_mark(mut state, .PromptStart, 1u64, false, true, 30u64) is .None
+    assert dm_command_mark(mut state, .CommandStart, 2u64, false, true, 30u64) is .None
+    assert dm_command_mark(mut state, .CommandExecuted, 3u64, true, true, 30u64) is .None
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, 30_000_000_003u64, true, false, 30u64) is .Some
+    cm_begin(mut state, 1u64, true)
+    dm_command_disarm(mut state)
+    assert dm_command_mark(mut state, .CommandEnd { exit_code: .Some(0i32) }, 60_000_000_000u64, true, false, 30u64) is .None
+}

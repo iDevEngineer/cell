@@ -3,6 +3,8 @@
 /// Kept free of I/O and `WindowHost` so `config_tests.blood` runs without host service layers.
 namespace bterm
 
+priv const CFG_MIN_COMMAND_FINISH_SECONDS: u64 = 5u64
+priv const CFG_MAX_COMMAND_FINISH_SECONDS: u64 = 3600u64
 priv const CFG_MAX_FONT_FEATURES: u64 = 16u64
 priv const CFG_MAX_SCROLLBACK_LINES: u64 = 10_000_000u64
 priv const CFG_GHOSTTY_BYTES_PER_LINE: u64 = 80u64
@@ -58,6 +60,8 @@ priv struct BtConfig {
     priv option_as_alt: vt.OptionAsAlt = .None,
     priv scrollback_lines: u64 = 10000,
     priv shell_integration: bool = true,
+    priv command_finish_notifications: bool = false,
+    priv command_finish_after_seconds: u64 = 30u64,
     priv confirm_close: bool = true,
     priv copy_on_select: bool = false,
     priv clipboard_write: BtClipboardPolicy = .Ask,
@@ -279,6 +283,23 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "shell_integration" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.shell_integration = v
+        },
+        "command_finish_notifications" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.command_finish_notifications = v
+        },
+        "command_finish_after_seconds" => match val {
+            .Int(n) => {
+                if n < CFG_MIN_COMMAND_FINISH_SECONDS.to_i64() {
+                    cfg.command_finish_after_seconds = CFG_MIN_COMMAND_FINISH_SECONDS
+                    warnings.push("value for command_finish_after_seconds out of range; clamped to minimum")
+                } else if n > CFG_MAX_COMMAND_FINISH_SECONDS.to_i64() {
+                    cfg.command_finish_after_seconds = CFG_MAX_COMMAND_FINISH_SECONDS
+                    warnings.push("value for command_finish_after_seconds out of range; clamped to maximum")
+                } else {
+                    cfg.command_finish_after_seconds = n.to_u64()
+                }
+            },
+            _ => warnings.push("invalid value for command_finish_after_seconds: expected integer"),
         },
         "confirm_close" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.confirm_close = v
@@ -944,6 +965,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         option_as_alt,
         scrollback_lines,
         shell_integration,
+        command_finish_notifications,
+        command_finish_after_seconds,
         confirm_close,
         copy_on_select,
         clipboard_write,
@@ -973,6 +996,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         option_as_alt: d_option_as_alt,
         scrollback_lines: d_scrollback_lines,
         shell_integration: d_shell_integration,
+        command_finish_notifications: d_command_finish_notifications,
+        command_finish_after_seconds: d_command_finish_after_seconds,
         confirm_close: d_confirm_close,
         copy_on_select: d_copy_on_select,
         clipboard_write: d_clipboard_write,
@@ -1034,6 +1059,13 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || shell_integration != d_shell_integration {
         cfg_push_kv_bool(mut out, "shell_integration", shell_integration)
+    }
+    if include_defaults || command_finish_notifications != d_command_finish_notifications {
+        cfg_push_kv_bool(mut out, "command_finish_notifications", command_finish_notifications)
+    }
+    if include_defaults || command_finish_after_seconds != d_command_finish_after_seconds {
+        let seconds = if command_finish_after_seconds < CFG_MIN_COMMAND_FINISH_SECONDS { CFG_MIN_COMMAND_FINISH_SECONDS } else if command_finish_after_seconds > CFG_MAX_COMMAND_FINISH_SECONDS { CFG_MAX_COMMAND_FINISH_SECONDS } else { command_finish_after_seconds }
+        cfg_push_kv_u64(mut out, "command_finish_after_seconds", seconds)
     }
     if include_defaults || confirm_close != d_confirm_close {
         cfg_push_kv_bool(mut out, "confirm_close", confirm_close)

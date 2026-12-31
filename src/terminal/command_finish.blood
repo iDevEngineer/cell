@@ -1,0 +1,101 @@
+/// Live OSC 133 shell lifecycle. Never inspect command text, title, cwd,
+/// scrollback, or CLI/provider identity to infer completion.
+namespace bterm
+
+@derive(Copy, Eq)
+priv enum DmCommandPhase { WaitingPrompt, Prompt, Input, Running }
+
+priv struct DmCommandFinish {
+    phase: DmCommandPhase = .WaitingPrompt,
+    started_ns: u64 = 0u64,
+}
+
+@derive(Copy, Eq, Show)
+priv struct DmCommandDone {
+    elapsed_ns: u64,
+    exit_code: i32,
+}
+
+/// A matching explicit A/B/C/D cycle is required. Only C starts the clock
+/// (not typing time); repeated C doesn't reset it. D consumes the cycle once,
+/// even if focused, disabled, too short or lacking an exit code.
+priv fn dm_command_mark(mut tracker: DmCommandFinish, mark: vt.PromptEvent, now_ns: u64,
+    enabled: bool, focused: bool, minimum_seconds: u64) -> Option<DmCommandDone> {
+    match mark {
+        .PromptStart => {
+            tracker.phase = .Prompt
+            tracker.started_ns = 0u64
+        }
+        .CommandStart => {
+            if tracker.phase == .Prompt { tracker.phase = .Input }
+        }
+        .CommandExecuted => {
+            if tracker.phase == .Input {
+                if enabled {
+                    tracker.phase = .Running
+                    tracker.started_ns = now_ns
+                } else {
+                    tracker = DmCommandFinish {}
+                }
+            }
+        }
+        .CommandEnd { exit_code } => {
+            let running = tracker.phase == .Running
+            let started = tracker.started_ns
+            tracker = DmCommandFinish {}
+            if enabled && running && !focused && now_ns >= started {
+                let elapsed = now_ns - started
+                let minimum = if minimum_seconds < CFG_MIN_COMMAND_FINISH_SECONDS { CFG_MIN_COMMAND_FINISH_SECONDS }
+                    else if minimum_seconds > CFG_MAX_COMMAND_FINISH_SECONDS { CFG_MAX_COMMAND_FINISH_SECONDS }
+                    else { minimum_seconds }
+                if elapsed >= minimum * 1_000_000_000u64 {
+                    if exit_code is .Some(code) { return .Some(DmCommandDone { elapsed_ns: elapsed, exit_code: code }) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Disable during execution without invalidating an already visible prompt.
+/// A re-enabled setting can apply to the next command typed at that prompt.
+priv fn dm_command_disarm(mut tracker: DmCommandFinish) {
+    if tracker.phase == .Running { tracker = DmCommandFinish {} }
+}
+
+priv fn dm_step_finish_seconds(cur: u64, dir: i32) -> u64 {
+    if dir > 0i32 {
+        let next = cur.saturating_add(5u64)
+        if next > CFG_MAX_COMMAND_FINISH_SECONDS { CFG_MAX_COMMAND_FINISH_SECONDS } else { next }
+    } else if dir < 0i32 {
+        let next = std.u64.saturating_sub(cur, 5u64)
+        if next < CFG_MIN_COMMAND_FINISH_SECONDS { CFG_MIN_COMMAND_FINISH_SECONDS } else { next }
+    } else {
+        cur
+    }
+}
+
+priv fn dm_command_finish_body(done: DmCommandDone) -> str {
+    let total_ms = done.elapsed_ns / 1_000_000u64
+    let seconds = total_ms / 1000u64
+    let milliseconds = total_ms % 1000u64
+    let fraction = if milliseconds < 10u64 { "00${milliseconds}" } else if milliseconds < 100u64 { "0${milliseconds}" } else { "${milliseconds}" }
+    let outcome = if done.exit_code == 0i32 { "Succeeded" } else { "Failed" }
+    "${outcome} in ${seconds}.${fraction}s (exit ${done.exit_code})."
+}
+
+priv fn dm_post_command_finish(done: DmCommandDone) needs { ui.desktop.Host, std.Log } {
+    let _ = try {
+        ui.desktop.notify(ui.desktop.Notification {
+            title: "Cell: command finished",
+            body: dm_command_finish_body(done),
+        })?
+        true
+    } catch {
+        ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } => false
+        ui.desktop.Error.Failed { message } => {
+            std.Log.log(.Warn, "bterm", "failed to post command finish notification", [.Str("error", message)])
+            false
+        }
+    }
+}

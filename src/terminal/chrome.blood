@@ -213,6 +213,8 @@ priv enum BtMsg {
     ToggleHeadlessAgentSessions,
     StepScrollback(i32),
     ToggleShellIntegration,
+    ToggleCommandFinishNotifications,
+    StepCommandFinishSeconds(i32),
     SetOptionAsAlt(vt.OptionAsAlt),
     ToggleCopyOnSelect,
     SetClipboardWrite(BtClipboardPolicy),
@@ -249,6 +251,7 @@ priv struct BtPaneEntry {
     exit_status: str,
     is_remote: bool,
     notif_buf: Vec<DmNotifPending>,
+    priv command_finish: DmCommandFinish = DmCommandFinish {},
     a11y_tracker: DmA11yTracker,
     priv progress: Option<PaneProgress> = .None,
     priv pointer_cursor: Option<ui.PointerCursor> = .None,
@@ -3012,6 +3015,16 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
                 ch_settings_toggle(mut v, "bell_haptic", pal, "Haptic feedback", m.cfg.bell_haptic, .ToggleBellHaptic)
             }
         }
+    }
+    v.col("command_notifications", ui.Box.col(6.0)) { mut v =>
+        ch_section_label(mut v, pal, "Command notifications")
+        v.col("rows", ch_group_box(mut v, pal)) { mut v =>
+            ch_settings_toggle(mut v, "command_finish", pal, "Notify when a command finishes in an unfocused pane", m.cfg.command_finish_notifications, .ToggleCommandFinishNotifications)
+            ch_inset_divider(mut v, "before_threshold", pal)
+            ch_settings_stepper(mut v, "command_seconds", pal, "Minimum elapsed time", "${m.cfg.command_finish_after_seconds} s",
+                .StepCommandFinishSeconds(-1), .StepCommandFinishSeconds(1))
+        }
+        v.text_box("hint", "Requires shell integration and an explicit exit status. Command text is never included.", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
     }
     v.col("hotkey", ui.Box.col(6.0)) { mut v =>
         ch_section_label(mut v, pal, "Quick Terminal")

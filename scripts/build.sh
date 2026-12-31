@@ -25,6 +25,7 @@ tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/vt/{screen,term
 # Apply the native plain-transparency extension to pristine pinned host sources.
 tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{abi.blood,gpu_abi_tests.blood,mac_shell_tests.blood,mac/ui_types.h,mac/shell_mac.m}
 /usr/bin/python3 patches/window-opacity.py
+/usr/bin/python3 patches/command-finish.py
 export BLOOD_TOOLCHAIN=local BLOOD_OFFLINE=1 BLOOD_JOBS="${BLOOD_JOBS:-4}"
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store build --release bterm.main -o ../../dist/cell-native)
 (cd src/agent-policy; ../../.toolchain/blood --db ../../dist/policy-store build --release -o ../../dist/cell-policy)

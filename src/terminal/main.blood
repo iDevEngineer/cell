@@ -711,7 +711,7 @@ priv fn dm_dispatch_actions(
                 }
             }
             // `ui.Window` does not yet expose a runtime cwd setter; `bterm` is single-pane.
-            .CwdChanged(_) | .TmuxControl(_) => {}
+            .CwdChanged(_) | .TmuxControl(_) | .PromptMark(_) => {}
         }
     }
     transport
@@ -3097,6 +3097,11 @@ priv fn bt_apply_config_all(
         let reposition = app.wins[i].model.is_quick && app.wins[i].visible
             && (app.wins[i].model.cfg.quick_terminal_position != app.cfg.quick_terminal_position
                 || app.wins[i].model.cfg.quick_terminal_size != app.cfg.quick_terminal_size)
+        if !app.cfg.command_finish_notifications || !app.cfg.shell_integration {
+            for pi in 0..app.wins[i].model.panes.len() {
+                dm_command_disarm(mut app.wins[i].model.panes[pi].command_finish)
+            }
+        }
         let _ = bt_apply_config_to_win(
             mut app.wins[i],
             app.cfg,
@@ -3329,6 +3334,15 @@ priv fn bt_dispatch_pane_actions(
                         app.wins[wi].model.dirty = true
                         bt_sync_native_title(mut app.wins[wi])
                     }
+                }
+            }
+            .PromptMark(mark) => {
+                let focused = app.wins[wi].model.is_focused && !app.wins[wi].model.settings_focused && ly_active_pane(app.wins[wi].model.ws) == .Some(pane_id)
+                let enabled = app.cfg.shell_integration && app.cfg.command_finish_notifications && !app.is_demo
+                let completed = dm_command_mark(mut app.wins[wi].model.panes[pi].command_finish, mark, now_ns,
+                    enabled, focused, app.cfg.command_finish_after_seconds)
+                if completed is .Some(done) {
+                    dm_post_command_finish(done)
                 }
             }
             .TmuxControl(_) => {}
@@ -5184,6 +5198,20 @@ priv fn bt_handle_msg(
             let raw: str = if app.cfg.shell_integration { "true" } else { "false" }
             bt_persist_field(mut app, win_id, "shell_integration", raw, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleCommandFinishNotifications => {
+            app.cfg.command_finish_notifications = !app.cfg.command_finish_notifications
+            let raw: str = if app.cfg.command_finish_notifications { "true" } else { "false" }
+            bt_persist_field(mut app, win_id, "command_finish_notifications", raw, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .StepCommandFinishSeconds(dir) => {
+            let next = dm_step_finish_seconds(app.cfg.command_finish_after_seconds, dir)
+            if next != app.cfg.command_finish_after_seconds {
+                app.cfg.command_finish_after_seconds = next
+                bt_persist_field(mut app, win_id, "command_finish_after_seconds", bt_fmt_u64_toml(next), false, now_ns)
+                bt_apply_config_all(mut app, mux, now_ns, false)
+            }
         }
         .SetOptionAsAlt(next) => {
             if next != app.cfg.option_as_alt {

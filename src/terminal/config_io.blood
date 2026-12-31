@@ -180,6 +180,8 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         option_as_alt: cfg.option_as_alt,
         scrollback_lines: cfg.scrollback_lines,
         shell_integration: cfg.shell_integration,
+        command_finish_notifications: cfg.command_finish_notifications,
+        command_finish_after_seconds: cfg.command_finish_after_seconds,
         confirm_close: cfg.confirm_close,
         copy_on_select: cfg.copy_on_select,
         clipboard_write: cfg.clipboard_write,
