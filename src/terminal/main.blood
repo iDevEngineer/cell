@@ -5137,6 +5137,17 @@ priv fn bt_agent_action(mut win: BtWin, msg: BtMsg, now_ns: u64) needs { std.sys
         .AgentNewSSHHost => { win.model.agent_panel.edit = .SSHHost; win.model.agent_panel.draft_argv = "" }
         .AgentNewSSHCommand => { win.model.agent_panel.edit = .SSHCommand; win.model.agent_panel.draft_argv = "" }
         .AgentNewSSHRemove => { win.model.agent_panel.edit = .SSHRemove; win.model.agent_panel.draft_argv = "" }
+        .AgentRevokeSSHApproval(i) => {
+            if i < win.model.agent_panel.snapshot.ssh_approvals.len() {
+                let grant = win.model.agent_panel.snapshot.ssh_approvals[i]
+                if grant.workspace == win.model.agent_panel.workspace {
+                    match ap_broker(["ssh-approval-revoke", grant.workspace.clone(), grant.id.clone()]) {
+                        .Ok(_) => { win.model.agent_panel.notice = "Saved command permission revoked"; bt_agent_refresh_window(mut win, now_ns) },
+                        .Err(msg) => { win.model.agent_panel.notice = msg },
+                    }
+                }
+            }
+        }
         .AgentStopEdit => { win.model.agent_panel.edit = .None }
         .AgentClearDraft => {
             if win.model.agent_panel.edit is .Workspace { win.model.agent_panel.draft_name = "" }
@@ -5205,7 +5216,7 @@ priv fn bt_handle_msg(
         .NewTab => bt_exec_action(mut app, win_id, BtAction.NewTab, mux, now_ns),
         .OpenSettings => bt_exec_action(mut app, win_id, BtAction.OpenSettings, mux, now_ns),
         .OpenPalette => bt_exec_action(mut app, win_id, BtAction.OpenPalette, mux, now_ns),
-        .OpenAgentJobs | .AgentRefresh | .AgentSelectWorkspace(_) | .AgentSelectJob(_) | .AgentNewWorkspace | .AgentNewCommand | .AgentNewSSHHost | .AgentNewSSHCommand | .AgentNewSSHRemove |
+        .OpenAgentJobs | .AgentRefresh | .AgentSelectWorkspace(_) | .AgentSelectJob(_) | .AgentNewWorkspace | .AgentNewCommand | .AgentNewSSHHost | .AgentNewSSHCommand | .AgentNewSSHRemove | .AgentRevokeSSHApproval(_) |
         .AgentStopEdit | .AgentClearDraft | .AgentPasteDraft | .AgentSubmit | .AgentCancel => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_agent_action(mut app.wins[wi], msg, now_ns) }
         }

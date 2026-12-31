@@ -122,7 +122,7 @@ def approved(cwd, argv, timeout, cancelled=lambda: False):
                "Run once permits only this command. Only allow it if you recognise the request.")
     return approved_message(message, cancelled)
 
-def approved_message(message, cancelled=lambda: False, action_label="Run once"):
+def approved_message(message, cancelled=lambda: False, action_label="Run once", recurring=False):
     # The caller constructs a bounded fixed-purpose message; no agent-controlled AppleScript.
     script = '''on run argv
 set msg to item 1 of argv
@@ -134,6 +134,9 @@ return "APPROVED"
 end if
 return "DENIED"
 end run'''
+    if recurring:
+        script = script.replace('buttons {"Don\'t allow", allowLabel}', 'buttons {"Don\'t allow", "Always allow", allowLabel}')
+        script = script.replace('if button returned of choice is allowLabel', 'if button returned of choice is "Always allow" and gave up of choice is false then\nreturn "ALWAYS"\nend if\nif button returned of choice is allowLabel')
     try:
         child = subprocess.Popen(["/usr/bin/osascript", "-e", script, message, action_label], stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, env={"PATH": "/usr/bin:/bin"})
@@ -142,6 +145,8 @@ end run'''
             while time.monotonic() < deadline and not cancelled():
                 try:
                     output, _ = child.communicate(timeout=.25)
+                    if child.returncode == 0 and recurring and output.strip() == "ALWAYS":
+                        return "always"
                     return child.returncode == 0 and output.strip() == "APPROVED"
                 except subprocess.TimeoutExpired:
                     continue
@@ -169,7 +174,7 @@ end run"""
         pass  # The native dialog remains authoritative even if banners are disabled.
 
 
-def queued_approval(cwd, name, argv, timeout, cancelled, status, message=None, action_label="Run once"):
+def queued_approval(cwd, name, argv, timeout, cancelled, status, message=None, action_label="Run once", grants=None, scope=None):
     """Serialize prompts, not command execution; cancellation/expiry never dispatch."""
     lock = STATE / "approval.lock"
     fd = os.open(lock, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
@@ -185,10 +190,18 @@ def queued_approval(cwd, name, argv, timeout, cancelled, status, message=None, a
                 time.sleep(.1)
         if cancelled():
             return False
+        if grants is not None and grants.allows(scope):
+            return "saved"
         status("awaiting_approval")
         # Worker O_EXCL plus the approval lock ensures a single banner/dialog per request.
         notify_approval(name)
         if cancelled(): return False
+        if grants is not None:
+            decision = approved_message(message, cancelled, action_label, recurring=True)
+            if decision == "always" and not cancelled():
+                grants.save(scope,argv,timeout)
+                return "saved"
+            return decision is True
         return approved(cwd, argv, timeout, cancelled) if message is None else approved_message(message, cancelled, action_label)
     finally:
         os.close(fd)
@@ -421,6 +434,7 @@ def work_job(job, p):
         req = read_json(p/"request.json")
         name, argv, timeout = req["workspace"], req["argv"], req["timeout"]
         kind=req.get("kind","local")
+        grants=scope=None
         if kind=="local":
             cwd = validate(name, argv, timeout)
             message=None
@@ -433,17 +447,25 @@ def work_job(job, p):
                 if reg.get(record["alias"])!=record:raise ValueError("SSH registration changed before approval")
                 if kind=="ssh_run":
                     ssh_support.revalidate(SSH_HOME,record); ssh_support.validate_argv(argv,timeout)
+                    grants=ssh_support.CommandApprovals(STATE,name,cwd,reg)
+                    scope=grants.scope(record,argv,timeout)
             message=ssh_support.approval_text(kind,name,record,argv,timeout)
         else:raise ValueError("Unknown job kind")
         if cancelled():
             status("cancelled"); return
-        if not (queued_approval(cwd, name, argv, timeout, cancelled, status) if message is None else queued_approval(cwd, name, argv, timeout, cancelled, status, message=message, action_label={"ssh_host_add":"Add host","ssh_host_remove":"Remove host"}.get(kind,"Run once"))):
+        decision = queued_approval(cwd, name, argv, timeout, cancelled, status) if message is None else queued_approval(cwd, name, argv, timeout, cancelled, status, message=message, action_label={"ssh_host_add":"Add host","ssh_host_remove":"Remove host"}.get(kind,"Run once"), grants=grants, scope=scope)
+        if not decision:
             status("cancelled" if cancelled() else "denied"); return
         if cancelled():
             status("cancelled"); return
+        # Record how a command was allowed. A saved grant is checked again
+        # immediately before dispatch; revocation does not cancel running SSH.
+        approval_source="saved" if decision=="saved" else "run_once"
+        if approval_source=="saved" and (grants.scope(record,argv,timeout)!=scope or not grants.allows(scope)):
+            status("denied",error="Saved command approval changed or was revoked");return
         started = iso()
-        status("running", started=started, elapsed_ms=0, bytes={"stdout":0,"stderr":0}, truncated=False)
-        progress=lambda **metrics: status("running", started=started, **metrics)
+        status("running", started=started, elapsed_ms=0, bytes={"stdout":0,"stderr":0}, truncated=False, approval_source=approval_source)
+        progress=lambda **metrics: status("running", started=started, approval_source=approval_source, **metrics)
         if kind=="local":
             result = run_sandboxed(cwd, argv, timeout, p, cancelled=cancelled, progress=progress)
         elif kind in {"ssh_host_add","ssh_host_remove"}:
@@ -462,11 +484,14 @@ def work_job(job, p):
             if reg.get(record["alias"])!=record:raise ValueError("SSH registration changed after approval; request again")
             command=ssh_support.ssh_invocation(SSH_HOME,record,argv,timeout,p,SYSTEM_PATHS)
             if cancelled():status("cancelled");return
+            if approval_source=="saved" and (grants.scope(record,argv,timeout)!=scope or not grants.allows(scope)):
+                status("denied",error="Saved command approval changed or was revoked");return
             # Only fixed OpenSSH runs with approved port access. Local broker remains offline.
             result=capture_process(cwd,command,command_environment(cwd),timeout,p,cancelled,progress)
             if result["state"] in {"cancelled","timed_out"} or result.get("exit_code")==255:
                 result["remote_completion_unknown"]=True
         result["started"] = started
+        result["approval_source"] = approval_source
         status(**result)
     except Exception as e:
         status("failed", error=type(e).__name__ + ": " + str(e)[:500])
@@ -622,6 +647,7 @@ def dashboard(selected=""):
             "output_bytes": str(sum(item.get("bytes",{}).values())),
             "truncated": bool(item.get("truncated",False)),
             "remote_completion_unknown": bool(item.get("remote_completion_unknown",False)),
+            "approval_source": str(item.get("approval_source","")),
             "active": item.get("state") not in TERMINAL,
             "cancel_requested": (job_dir(req["id"])/"cancel").exists(),
         })
@@ -652,7 +678,17 @@ def dashboard(selected=""):
                 if len(hosts)>=128:break
                 hosts.append({"workspace":w["name"], **host})
         except (OSError,ValueError):continue
-    return {"workspaces":work, "jobs":summaries, "selected":selected, "stdout":stdout, "stderr":stderr, "sessions":active_sessions(), "ssh_hosts":hosts}
+    grants=[]
+    for w in work:
+        try:
+            for grant in ssh_command_approvals(w["name"]).list():
+                if len(grants)>=40:break
+                grants.append({**{k:v for k,v in grant.items() if k!="argv"},"command":panel_text(grant["command"],1800)})
+        except (OSError,ValueError):continue
+    return {"workspaces":work, "jobs":summaries, "selected":selected, "stdout":stdout, "stderr":stderr, "sessions":active_sessions(), "ssh_hosts":hosts, "ssh_approvals":grants}
+
+def ssh_command_approvals(name):
+    return ssh_support.CommandApprovals(STATE,name,workspace(name),ssh_registry(name))
 
 def start_json(name, raw):
     if len(raw) > 8192: raise ValueError("Argument JSON too long")
@@ -689,7 +725,7 @@ def mcp():
             if method == "initialize":
                 requested = params.get("protocolVersion")
                 version = requested if requested in {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"} else "2025-11-25"
-                result = {"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"cell","version":"0.1.1"}}
+                result = {"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"cell","version":"0.1.2"}}
             elif method == "ping": result = {}
             elif method == "tools/list":
                 result = {"tools":[{"name":n,"description":d,"inputSchema":{"type":"object","properties":p,"required":r,"additionalProperties":False}} for n,d,p,r in TOOLS]}
@@ -715,6 +751,8 @@ def main():
     p=sub.add_parser("ssh-host-add-json");p.add_argument("name");p.add_argument("host_json")
     p=sub.add_parser("ssh-host-remove");p.add_argument("name");p.add_argument("alias")
     p=sub.add_parser("ssh-start-json");p.add_argument("name");p.add_argument("command_json")
+    p=sub.add_parser("ssh-approval-list");p.add_argument("name")
+    p=sub.add_parser("ssh-approval-revoke");p.add_argument("name");p.add_argument("id")
     p = sub.add_parser("dashboard"); p.add_argument("id",nargs="?",default="")
     p = sub.add_parser("start-json"); p.add_argument("name"); p.add_argument("argv_json")
     p = sub.add_parser("start"); p.add_argument("--timeout",type=int,default=120); p.add_argument("name"); p.add_argument("argv",nargs=argparse.REMAINDER)
@@ -759,6 +797,8 @@ def main():
     elif a.action == "dashboard": data = dashboard(a.id)
     elif a.action == "start-json": data = start_json(a.name,a.argv_json)
     elif a.action == "ssh-host-list": data = ssh_hosts(a.name)
+    elif a.action == "ssh-approval-list": data = ssh_command_approvals(a.name).list()
+    elif a.action == "ssh-approval-revoke": data = ssh_command_approvals(a.name).revoke(a.id)
     elif a.action == "ssh-host-add-json":
         if len(a.host_json)>8192: raise ValueError("SSH host request too long")
         data = ssh_host_add(a.name,**json.loads(a.host_json))

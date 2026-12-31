@@ -113,6 +113,136 @@ class SSHTests(unittest.TestCase):
         wrong=self.submit(cell.ssh_start,'alpha','fixture',['/bin/echo','not executed'],5)
         failed=self.work(wrong)[0];self.assertEqual(failed['state'],'failed');self.assertNotIn('not executed',failed['stdout']);self.assertIn('Host key verification failed',failed['stderr']);self.assertTrue(failed['remote_completion_unknown'])
 
+    def test_recurring_approval_is_exact_revocable_and_bound_to_registration(self):
+        port=self.server();self.add(port)
+        argv=['/bin/echo','status only']
+        def request(args=argv,seconds=5,decision=False):
+            job=self.submit(cell.ssh_start,'alpha','fixture',args,seconds)
+            return self.work(job,decision)
+        r,a=request(decision=True)
+        self.assertEqual(r['state'],'completed');self.assertEqual(r['approval_source'],'run_once')
+        grants=cell.ssh_command_approvals('alpha')
+        self.assertEqual(grants.list(),[])
+        r,a=request(decision='always')
+        self.assertEqual(r['state'],'completed',r);self.assertEqual(r['approval_source'],'saved')
+        self.assertTrue(a.call_args.kwargs['recurring'])
+        self.assertIn('Always allow saves permission for this exact command',a.call_args.args[0])
+        [grant]=grants.list();self.assertTrue(grant['active']);self.assertEqual(grant['argv'],argv)
+        self.assertEqual((grants.directory/(grant['id']+'.json')).stat().st_mode&0o777,0o600)
+        r,a=request()
+        self.assertEqual(r['state'],'completed');self.assertEqual(r['stdout'],'status only\n');a.assert_not_called()
+        r,a=request(['/bin/echo','changed'])
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        r,a=request(seconds=6)
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        self.assertEqual(cell.ssh_command_approvals('beta').list(),[])
+        # Removing and re-adding even the exact same host requires consent again.
+        remove=self.submit(cell.ssh_host_remove,'alpha','fixture');self.work(remove)
+        self.add(port)
+        self.assertFalse(grants.list()[0]['active'])
+        r,a=request()
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        r,a=request(decision='always');self.assertEqual(r['state'],'completed')
+        for permission in grants.list():grants.revoke(permission['id'])
+        r,a=request()
+        self.assertEqual(r['state'],'denied');a.assert_called_once()
+        self.assertEqual(grants.list(),[])
+
+    def test_docker_status_category_allows_filters_and_formats_not_privilege_or_mutation(self):
+        self.add()
+        first=['/usr/bin/docker','ps','--filter','name=synced','--format','{{.Names}} | {{.Image}} | {{.Status}}']
+        variants=[['/usr/bin/docker','ps','--format','{{.Names}} | {{.Status}}'],
+                  ['/usr/bin/docker','ps','-a','--filter=status=running','--format','table {{.Names}} | {{.Status}}'],
+                  ['/usr/bin/docker','container','ls','-q','-f','name=other']]
+        sudo=lambda command: ['/usr/bin/sudo','-n']+command
+        completed=dict(state='completed',exit_code=0,elapsed_ms=1,bytes={'stdout':0,'stderr':0},truncated=False)
+        def request(argv,decision=False,timeout=30):
+            job=self.submit(cell.ssh_start,'alpha','fixture',argv,timeout)
+            with patch.object(cell,'capture_process',return_value=completed.copy()) as run:
+                result,approval=self.work(job,decision)
+            return result,approval,run
+        r,a,run=request(first,'always')
+        self.assertEqual(r['state'],'completed');self.assertEqual(r['approval_source'],'saved')
+        msg=a.call_args.args[0];self.assertIn('Docker container status · normal account',msg)
+        self.assertIn('List all containers',msg)
+        self.assertIn('Changing the privilege level requires a new approval',msg)
+        [grant]=cell.ssh_command_approvals('alpha').list()
+        self.assertEqual(grant['operation'],ssh.DOCKER_STATUS_PROFILE);self.assertFalse(grant['elevated'])
+        self.assertNotIn('argv',grant);self.assertIn('normal account',grant['command'])
+        for argv in variants:
+            r,a,run=request(argv,timeout=120)
+            self.assertEqual(r['state'],'completed',argv);a.assert_not_called();run.assert_called_once()
+        for argv,timeout in [(sudo(first),30),(['/usr/bin/docker','inspect','x'],30),
+                             (['/usr/bin/docker','restart','x'],30),(variants[0],121),
+                             (['/usr/bin/docker','ps','--format','{{json .}}'],30),
+                             (['/usr/bin/docker','ps','--filter','label=secret'],30)]:
+            r,a,run=request(argv,timeout=timeout)
+            self.assertEqual(r['state'],'denied',argv);a.assert_called_once();run.assert_not_called()
+        r,a,run=request(sudo(first),'always')
+        self.assertEqual(r['state'],'completed');self.assertIn('administrator (sudo -n)',a.call_args.args[0])
+        for argv in variants:
+            r,a,run=request(sudo(argv),timeout=120)
+            self.assertEqual(r['state'],'completed');a.assert_not_called();run.assert_called_once()
+        grants=cell.ssh_command_approvals('alpha')
+        self.assertEqual(len(grants.list()),2)
+        grants.revoke(next(g['id'] for g in grants.list() if g['elevated']))
+        r,a,run=request(sudo(variants[0]));self.assertEqual(r['state'],'denied');a.assert_called_once();run.assert_not_called()
+        r,a,run=request(variants[0]);self.assertEqual(r['state'],'completed');a.assert_not_called()
+
+    def test_operation_classifier_has_strict_argv_allowlist(self):
+        docker=['/usr/bin/docker','ps']
+        safe=[docker+['-q'],docker+['--all','--no-trunc','--format','{{.Names}}'],docker+['--filter=name=foo-bar','--format={{.Names}}'],
+              ['/usr/bin/sudo','-n']+docker+['-n','10','--quiet'],['/usr/bin/docker','container','list','-q']]
+        for argv in safe:
+            self.assertEqual(ssh.operation_scope(argv,120)['operation'],ssh.DOCKER_STATUS_PROFILE,argv)
+        unsafe=[docker,docker+['--no-trunc'],['docker','ps'],['/bin/sh','-c','/usr/bin/docker ps'],
+                ['/usr/bin/env','DOCKER_HOST=tcp://elsewhere','/usr/bin/docker','ps'],
+                ['/usr/bin/sudo','-n','-u','root']+docker,['/usr/bin/docker','--host','tcp://elsewhere','ps'],
+                docker+['--filter','name=x','--host','tcp://elsewhere'],
+                docker+['--format','{{.Labels}}'],docker+['--format','{{.Command}}'],
+                docker+['--format','{{printf "%s" .}}'],docker+['--format','{{.Names}};id'],
+                docker+['--filter','name=foo;rm'],docker+['--filter','label=password'],
+                docker+['--format','{{.Names}}','--format','{{.Status}}'],
+                docker+['--filter','--all'],docker+['--last','1001'],docker+['--all=false'],
+                ['/usr/bin/docker','container','exec','foo','id'],['/usr/bin/docker','system','prune'],
+                ['/usr/bin/df','-h','/secret'],['/usr/bin/free','-s','1']]
+        for argv in unsafe:self.assertIsNone(ssh.operation_scope(argv,30),argv)
+        self.assertIsNone(ssh.operation_scope(docker+['-q'],121))
+        for argv in (['/usr/bin/uptime'],['/usr/bin/free','-h'],['/usr/bin/df','-h']):
+            self.assertEqual(ssh.operation_scope(argv,30)['operation'],ssh.HOST_STATUS_PROFILE)
+        self.assertNotEqual(ssh.operation_scope(docker+['-q'],30),ssh.operation_scope(['/usr/bin/uptime'],30))
+
+    def test_revocation_after_saved_permission_lookup_prevents_dispatch(self):
+        port=self.server();self.add(port)
+        argv=['/bin/echo','safe']
+        first=self.submit(cell.ssh_start,'alpha','fixture',argv,5)
+        self.assertEqual(self.work(first,'always')[0]['state'],'completed')
+        grants=cell.ssh_command_approvals('alpha');[grant]=grants.list()
+        job=self.submit(cell.ssh_start,'alpha','fixture',argv,5)
+        invoke=ssh.ssh_invocation
+        def revoke_before_dispatch(*args,**kwargs):
+            command=invoke(*args,**kwargs)
+            grants.revoke(grant['id'])
+            return command
+        with patch.object(ssh,'ssh_invocation',side_effect=revoke_before_dispatch), patch.object(cell,'capture_process') as run:
+            r,a=self.work(job)
+            self.assertEqual(r['state'],'denied');run.assert_not_called();a.assert_not_called()
+
+    def test_malformed_recurring_grant_fails_closed(self):
+        self.add()
+        grants=cell.ssh_command_approvals('alpha')
+        record=cell.ssh_registry('alpha').get('fixture')
+        scope=grants.scope(record,['/bin/echo','safe'],5)
+        path=grants.directory/(grants.key(scope)+'.json')
+        path.write_text(json.dumps(scope));path.chmod(0o644)
+        self.assertFalse(grants.allows(scope))
+        path.chmod(0o600);path.write_text('invalid')
+        self.assertFalse(grants.allows(scope))
+        path.unlink();path.symlink_to(self.root/'host.pub')
+        self.assertFalse(grants.allows(scope))
+        self.assertEqual(grants.list(),[])
+        with self.assertRaises(ValueError):grants.revoke('../host')
+
     def wait_for_remote_run(self, timeout=6):
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:

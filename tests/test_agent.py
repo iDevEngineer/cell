@@ -92,6 +92,18 @@ class AgentTests(unittest.TestCase):
                 self.assertIn("gave up of choice is false",script)
                 self.assertIn("giving up after 120",script)
 
+    def test_recurring_dialog_choice_must_be_explicit(self):
+        for rc,result,recurring,expected in [(0,"ALWAYS\n",True,"always"),(0,"ALWAYS\n",False,False),
+                                            (1,"ALWAYS\n",True,False),(0,"DENIED\n",True,False),
+                                            (0,"APPROVED\n",True,True)]:
+            with patch.object(cell.subprocess,"Popen") as launch:
+                child=launch.return_value;child.returncode=rc
+                child.communicate.return_value=(result,"");child.poll.return_value=rc
+                self.assertEqual(cell.approved_message("request",recurring=recurring),expected)
+                script=launch.call_args.args[0][2]
+                self.assertEqual('buttons {"Don\'t allow", "Always allow", allowLabel}' in script,recurring)
+                self.assertIn('default button "Don\'t allow"',script)
+
     def test_approval_prevents_dispatch(self):
         w, state, jobs = self.root/"w", self.root/"state", self.root/"state"/"jobs"
         with patch.multiple(cell, WORKSPACES=w, STATE=state, JOBS=jobs):

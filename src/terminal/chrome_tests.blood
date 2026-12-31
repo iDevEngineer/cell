@@ -1761,12 +1761,17 @@ test "AI panel exposes approved SSH host registry and exact command request cont
     model.agent_panel.snapshot = AgentDashboard {
         workspaces: [AgentWorkspace { name: "demo", path: "/tmp/demo" }],
         ssh_hosts: [AgentSSHHost { workspace: "demo", alias: "lab", address: "127.0.0.1", port: 22, user: "demo", fingerprint: "SHA256:fixture", identity: "fixture_key" }],
+        ssh_approvals: [
+            AgentSSHApproval { workspace: "demo", id: "fixture", alias: "lab", command: "[\"/usr/bin/uptime\"]", timeout: 30, active: true },
+            AgentSSHApproval { workspace: "other", id: "fixture2", alias: "lab", command: "[\"/usr/bin/uptime\"]", timeout: 30, active: true },
+        ],
     }
     let (scene, _) = open_scene(model, 1024, .Dark)
     defer scene.close()
     assert count_buttons(scene,"Request SSH host registration") == 1
     assert count_buttons(scene,"Request remote SSH command") == 1
     assert count_buttons(scene,"Request SSH host removal") == 1
+    assert count_buttons(scene,"Revoke this saved command or operation permission") == 1
 }
 
 test "settings dock reserves terminal space and is never a modal dialog" {
