@@ -1,0 +1,184 @@
+/// Pure Alacritty import contract. Synthetic configuration only; no filesystem access.
+namespace bterm
+
+test "Alacritty imports explicit compatible appearance settings from TOML" {
+    let cfg: BtConfig = cfg_default()
+    cfg.theme = "Ayu Dark"
+    cfg.clipboard_write = .Deny
+    cfg.shell_integration = false
+    cfg.headless_agent_sessions = false
+    cfg.confirm_close = true
+    cfg.cursor_width = 4.0
+    cfg.line_height = 1.1
+    cfg.keys.push(BtKeybind { chord: "cmd+e", action: "new_tab" })
+    let raw: str = "[window]\npadding = { x = 12, y = 10 }\ndynamic_padding = true\nopacity = 0.75\nblur = true\noption_as_alt = 'OnlyRight'\n[font]\nsize = 16.5\n[font.normal]\nfamily = 'JetBrains Mono'\n[scrolling]\nhistory = 50000\n[cursor.style]\nshape = 'Beam'\nblinking = 'Off'\n[selection]\nsave_to_clipboard = true\n[mouse]\nhide_when_typing = true\n"
+    match cfg_import_alacritty(raw, move cfg) {
+        .Ok(load) => {
+            assert load.warnings.len() == 0u64
+            assert load.config.font_family == "JetBrains Mono"
+            assert load.config.font_size == 16.5
+            assert load.config.padding_x == 12.0
+            assert load.config.padding_y == 10.0
+            assert load.config.padding_balance
+            assert load.config.background_opacity == 0.75
+            assert load.config.glass
+            assert load.config.option_as_alt == .Right
+            assert load.config.scrollback_lines == 50000u64
+            assert load.config.cursor_shape == .Bar
+            assert !load.config.cursor_blink
+            assert load.config.copy_on_select
+            assert load.config.mouse_hide_while_typing
+            assert load.config.theme == "Ayu Dark"
+            assert load.config.clipboard_write == .Deny
+            assert !load.config.shell_integration
+            assert !load.config.headless_agent_sessions
+            assert load.config.confirm_close
+            assert load.config.cursor_width == 4.0
+            assert load.config.line_height == 1.1
+            assert load.config.keys.len() == 1u64
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Alacritty dotted keys and partial imports preserve unspecified Cell values" {
+    let base: BtConfig = cfg_default()
+    base.padding_y = 14.0
+    base.font_family = "Menlo"
+    base.cursor_blink = false
+    base.copy_on_select = true
+    match cfg_import_alacritty("window.padding.x = 4\nwindow.option_as_alt = 'OnlyLeft'\ncursor.style.shape = 'Underline'\nfont.size = 15\n", move base) {
+        .Ok(load) => {
+            assert load.warnings.len() == 0u64
+            assert load.config.padding_x == 4.0
+            assert load.config.padding_y == 14.0
+            assert load.config.font_family == "Menlo"
+            assert load.config.font_size == 15.0
+            assert !load.config.cursor_blink
+            assert load.config.cursor_shape == .Underline
+            assert load.config.option_as_alt == .Left
+            assert load.config.copy_on_select
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Alacritty validates range/type errors and keeps unrepresentable values unchanged" {
+    let raw: str = "[window]\nopacity = 0.0\npadding = { x = -10, y = 900 }\nblur = 'bad-private-value'\noption_as_alt = 'bad-private-value'\n[font]\nsize = inf\n[font.normal]\nfamily = 'bad/path'\n[scrolling]\nhistory = -7\n[cursor.style]\nshape = 'bad-private-value'\nblinking = 'Always'\n"
+    let base: BtConfig = cfg_default()
+    base.font_size = 17.0
+    base.font_family = "Menlo"
+    base.cursor_blink = false
+    base.cursor_shape = .Underline
+    match cfg_import_alacritty(raw, move base) {
+        .Ok(load) => {
+            assert load.config.background_opacity == 0.1
+            assert load.config.padding_x == 0.0
+            assert load.config.padding_y == 64.0
+            assert load.config.scrollback_lines == 0u64
+            assert !load.config.glass
+            assert load.config.option_as_alt == .None
+            assert load.config.font_size == 17.0
+            assert load.config.font_family == "Menlo"
+            assert !load.config.cursor_blink
+            assert load.config.cursor_shape == .Underline
+            assert load.warnings.len() == 10u64
+            for warning in load.warnings { assert !warning.contains("private-value") }
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Alacritty never imports execution settings or echoes private source text" {
+    let raw: str = "import = ['private-file-path']\n[general]\nimport = ['private-file-path']\nworking_directory = 'private-directory'\n[env]\nSECRET_PRIVATE = 'private-secret'\n[terminal]\nshell = { program = 'private-program', args = ['private-arg'] }\nosc52 = 'CopyPaste'\n[bell]\ncommand = 'private-command'\n[colors.primary]\nbackground = '#ffffff'\n[unknown_private_key]\nprivate = 'private-data'\n[keyboard]\nbindings = [{ key = 'K', mods = 'Command', chars = 'private-text' }, { key = 'C', mods = 'Command', command = 'private-command' }, { key = 'V', mods = 'Command', mode = 'Vi', action = 'Paste' }]\n"
+    match cfg_import_alacritty(raw, cfg_default()) {
+        .Ok(load) => {
+            assert load.config == cfg_default()
+            assert load.warnings.len() > 0u64
+            for warning in load.warnings {
+                assert !warning.contains("private-")
+                assert !warning.contains("SECRET_PRIVATE")
+                assert !warning.contains("unknown_private_key")
+            }
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Alacritty imports only unambiguous modified semantic shortcuts" {
+    let raw: str = "[keyboard]\nbindings = [{ key = 'C', mods = 'Command|Shift', action = 'Copy' }, { key = 'V', mods = 'Command', action = 'Paste' }, { key = '=', mods = 'Command', action = 'IncreaseFontSize' }, { key = 'T', mods = 'Command', action = 'CreateNewTab' }, { key = 'D', mods = 'Control', action = 'Copy' }, { key = 'D', mods = 'Control', command = 'private-command' }, { key = 'N', mods = 'Shift', action = 'CreateNewWindow' }, { key = 'E', mods = 'Command', chars = 'private-text' }]\n"
+    let base: BtConfig = cfg_default()
+    base.keys.push(BtKeybind { chord: "cmd+t", action: "open_config" })
+    base.keys.push(BtKeybind { chord: "cmd+q", action: "quit" })
+    match cfg_import_alacritty(raw, move base) {
+        .Ok(load) => {
+            let want: Vec<BtKeybind> = [
+                BtKeybind { chord: "cmd+t", action: "new_tab" },
+                BtKeybind { chord: "cmd+q", action: "quit" },
+                BtKeybind { chord: "cmd+shift+c", action: "copy_to_clipboard" },
+                BtKeybind { chord: "cmd+v", action: "paste_from_clipboard" },
+                BtKeybind { chord: "cmd+equal", action: "increase_font_size" },
+            ]
+            assert load.config.keys == want
+            assert load.warnings.len() == 4u64
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Alacritty malformed TOML and excessive input fail without exposing source" {
+    match cfg_import_alacritty("[font\nsecret-private = 'value'", cfg_default()) {
+        .Ok(_) => assert false,
+        .Err(msg) => {
+            assert msg.contains("Invalid Alacritty TOML")
+            assert !msg.contains("secret-private")
+        },
+    }
+    let large: std.bytes.Bytes = std.bytes.Bytes.with_capacity(AC_MAX_BYTES + 1u64)
+    for i in 0u64..AC_MAX_BYTES + 1u64 { large.push_byte(' ') }
+    assert cfg_import_alacritty(large.into_str_lossy(), cfg_default()) is .Err(_)
+    assert cfg_import_alacritty("font = [unclosed", cfg_default()) is .Err(_)
+}
+
+test "Alacritty bounds warning accumulation for large unsupported tables" {
+    let source: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0u64..100u64 {
+        source.push_str("unknown_")
+        source.push_u64(i)
+        source.push_str(" = 1\n")
+    }
+    match cfg_import_alacritty(source.into_str_lossy(), cfg_default()) {
+        .Ok(load) => {
+            assert load.config == cfg_default()
+            assert load.warnings.len() == AC_MAX_WARNINGS + 1u64
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Alacritty supports tab actions and caps oversized keyboard arrays" {
+    let key_src: str = "[[keyboard.bindings]]\nkey = 'ArrowRight'\nmods = 'Command | Shift'\naction = 'SelectNextTab'\n[[keyboard.bindings]]\nkey = 'ArrowLeft'\nmods = 'Command|Shift'\naction = 'SelectPreviousTab'\n[[keyboard.bindings]]\nkey = '2'\nmods = 'Command'\naction = 'SelectTab2'\n"
+    match cfg_import_alacritty(key_src, cfg_default()) {
+        .Ok(load) => {
+            assert load.warnings.len() == 0u64
+            let want: Vec<BtKeybind> = [
+                BtKeybind { chord: "cmd+shift+right", action: "next_tab" },
+                BtKeybind { chord: "cmd+shift+left", action: "previous_tab" },
+                BtKeybind { chord: "cmd+2", action: "goto_tab:2" },
+            ]
+            assert load.config.keys == want
+        },
+        .Err(_) => assert false,
+    }
+    let source: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0u64..AC_MAX_BINDINGS + 1u64 {
+        source.push_str("[[keyboard.bindings]]\nkey = 'V'\nmods = 'Command'\naction = 'Paste'\n")
+    }
+    match cfg_import_alacritty(source.into_str_lossy(), cfg_default()) {
+        .Ok(load) => {
+            assert load.config.keys.len() == 0u64
+            assert load.warnings.len() == 1u64
+        },
+        .Err(_) => assert false,
+    }
+}

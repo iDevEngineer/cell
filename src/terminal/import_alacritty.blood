@@ -1,0 +1,285 @@
+/// Pure, allowlisted import of a selected Alacritty TOML document.
+/// No imports are followed and no command, environment or text payload is preserved.
+/// Alacritty reference: https://alacritty.org/config-alacritty.html
+namespace bterm
+
+priv const AC_MAX_BYTES: u64 = 262144u64
+priv const AC_MAX_WARNINGS: u64 = 64u64
+priv const AC_MAX_BINDINGS: u64 = 128u64
+
+priv fn ac_warn(mut warnings: Vec<str>, msg: str) {
+    if warnings.len() < AC_MAX_WARNINGS {
+        warnings.push(msg.clone())
+    } else if warnings.len() == AC_MAX_WARNINGS {
+        warnings.push("Additional Alacritty options were skipped")
+    }
+}
+
+/// Only canonical, constant Cell keys reach its existing validation routines.
+/// Neither warning keys nor raw source values are written into diagnostics.
+priv fn ac_apply(mut cfg: BtConfig, mut warnings: Vec<str>, key: str, val: toml.Value) {
+    let local: Vec<str> = Vec.new<str>()
+    cfg_apply_toml_entry(mut cfg, mut local, key, val)
+    for warning in local { ac_warn(mut warnings, warning) }
+}
+
+priv fn ac_font_family(raw: str) -> bool {
+    if raw.len() == 0u64 || raw.len() > 128u64 || raw.trim().len() == 0u64 { return false }
+    for i in 0u64..raw.len() {
+        let b: u8 = raw.byte(i)
+        if b < 32u8 || b == 127u8 || b == '/' || b == '\\' { return false }
+    }
+    true
+}
+
+priv fn ac_string(mut warnings: Vec<str>, group: str, val: toml.Value) -> Option<str> {
+    match val {
+        .Str(s) => .Some(s.clone()),
+        _ => {
+            ac_warn(mut warnings, "Invalid Alacritty ${group}: expected a string")
+            .None
+        },
+    }
+}
+
+priv fn ac_binding_chord(value: toml.Value) -> Option<str> {
+    let .Table(entries) = value else { return .None }
+    let key: str = ""
+    let mods: str = ""
+    for entry in entries {
+        match entry.key {
+            "key" => if entry.value is .Str(s) { key = std.text.ascii_lower_str(s) },
+            "mods" => if entry.value is .Str(s) { mods = std.text.ascii_lower_str(s) },
+            _ => (),
+        }
+    }
+    if key.len() == 0u64 || key.len() > 24u64 || mods.len() == 0u64 || mods.len() > 64u64 {
+        return .None
+    }
+    let name: str = match key {
+        "arrowup" => "up",
+        "arrowdown" => "down",
+        "arrowleft" => "left",
+        "arrowright" => "right",
+        _ => key.clone(),
+    }
+    let .Some(key_code) = km_parse_key_name(name) else { return .None }
+    let cmd: bool = false
+    let ctrl: bool = false
+    let alt: bool = false
+    let shift: bool = false
+    let p: u64 = 0u64
+    loop {
+        let end: u64 = std.text.find_byte_in(mods, p, mods.len(), '|')
+        match mods[p..end].trim() {
+            "command" | "super" => if cmd { return .None } else { cmd = true },
+            "control" => if ctrl { return .None } else { ctrl = true },
+            "option" | "alt" => if alt { return .None } else { alt = true },
+            "shift" => if shift { return .None } else { shift = true },
+            _ => return .None,
+        }
+        if end == mods.len() { break }
+        p = end + 1u64
+    }
+    // Never capture bare terminal input or Shift-only text entry.
+    if !cmd && !ctrl && !alt { return .None }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(48u64)
+    if cmd { out.push_str("cmd+") }
+    if ctrl { out.push_str("ctrl+") }
+    if alt { out.push_str("alt+") }
+    if shift { out.push_str("shift+") }
+    if !km_push_key_name(mut out, key_code) { return .None }
+    .Some(out.into_str_lossy())
+}
+
+priv fn ac_binding_action(value: toml.Value) -> Option<str> {
+    let .Table(entries) = value else { return .None }
+    let action: str = ""
+    for entry in entries {
+        match entry.key {
+            "key" | "mods" => (),
+            "action" => if entry.value is .Str(s) { action = s.clone() } else { return .None },
+            // Includes mode selectors, command, chars and future semantics.
+            _ => return .None,
+        }
+    }
+    match action {
+        "Copy" => .Some("copy_to_clipboard"),
+        "Paste" => .Some("paste_from_clipboard"),
+        "IncreaseFontSize" => .Some("increase_font_size"),
+        "DecreaseFontSize" => .Some("decrease_font_size"),
+        "ResetFontSize" => .Some("reset_font_size"),
+        "CreateNewWindow" => .Some("new_window"),
+        "CreateNewTab" => .Some("new_tab"),
+        "SelectNextTab" => .Some("next_tab"),
+        "SelectPreviousTab" => .Some("previous_tab"),
+        "SelectTab1" => .Some("goto_tab:1"),
+        "SelectTab2" => .Some("goto_tab:2"),
+        "SelectTab3" => .Some("goto_tab:3"),
+        "SelectTab4" => .Some("goto_tab:4"),
+        "SelectTab5" => .Some("goto_tab:5"),
+        "SelectTab6" => .Some("goto_tab:6"),
+        "SelectTab7" => .Some("goto_tab:7"),
+        "SelectTab8" => .Some("goto_tab:8"),
+        "SelectTab9" => .Some("goto_tab:9"),
+        _ => .None,
+    }
+}
+
+priv fn ac_bindings(mut cfg: BtConfig, mut warnings: Vec<str>, value: toml.Value) {
+    let .Array(items) = value else {
+        ac_warn(mut warnings, "Invalid Alacritty keyboard bindings: expected an array")
+        return
+    }
+    if items.len() > AC_MAX_BINDINGS {
+        ac_warn(mut warnings, "Alacritty keyboard bindings exceed the import limit; skipped")
+        return
+    }
+    for i in 0u64..items.len() {
+        let .Some(chord) = ac_binding_chord(items[i]) else {
+            ac_warn(mut warnings, "Unsupported Alacritty keyboard binding")
+            continue
+        }
+        let .Some(action) = ac_binding_action(items[i]) else {
+            ac_warn(mut warnings, "Unsupported Alacritty keyboard action; skipped")
+            continue
+        }
+        let .Some(normalized) = km_parse_chord(chord, .MacOs) else {
+            ac_warn(mut warnings, "Unsupported Alacritty keyboard binding")
+            continue
+        }
+        // Alacritty can run multiple actions for the same chord. Cell cannot:
+        // skip ambiguous chords, including a duplicate with command/text/mode.
+        let duplicate: bool = false
+        for j in 0u64..items.len() {
+            if i != j && ac_binding_chord(items[j]) is .Some(other) {
+                if km_parse_chord(other, .MacOs) == .Some(normalized) { duplicate = true }
+            }
+        }
+        if duplicate {
+            ac_warn(mut warnings, "Multiple Alacritty actions for one shortcut; skipped")
+        } else {
+            cfg_upsert_keybind(mut cfg.keys, move chord, move action)
+        }
+    }
+}
+
+/// Traverse only the named tables whose semantics can be translated.
+priv fn ac_section(mut cfg: BtConfig, mut warnings: Vec<str>, group: str, value: toml.Value) {
+    let .Table(entries) = value else {
+        ac_warn(mut warnings, "Invalid Alacritty ${group}: expected a table")
+        return
+    }
+    for entry in entries {
+        let key: str = entry.key.clone()
+        let target: str = match group {
+            "window" => match key {
+                "opacity" => "background_opacity",
+                "blur" => "glass",
+                "dynamic_padding" => "padding_balance",
+                _ => "",
+            },
+            "window.padding" => match key {
+                "x" => "padding_x",
+                "y" => "padding_y",
+                _ => "",
+            },
+            "font" => if key == "size" { "font_size" } else { "" },
+            "scrolling" => if key == "history" { "scrollback_lines" } else { "" },
+            "selection" => if key == "save_to_clipboard" { "copy_on_select" } else { "" },
+            "mouse" => if key == "hide_when_typing" { "mouse_hide_while_typing" } else { "" },
+            _ => "",
+        }
+        if target.len() > 0u64 {
+            ac_apply(mut cfg, mut warnings, target, entry.value)
+        } else if group == "window" && key == "padding" {
+            ac_section(mut cfg, mut warnings, "window.padding", entry.value)
+        } else if group == "font" && key == "normal" {
+            ac_section(mut cfg, mut warnings, "font.normal", entry.value)
+        } else if group == "cursor" && key == "style" {
+            ac_section(mut cfg, mut warnings, "cursor.style", entry.value)
+        } else if group == "font.normal" && key == "family" {
+            if ac_string(mut warnings, "font family", entry.value) is .Some(name) {
+                if ac_font_family(name) {
+                    ac_apply(mut cfg, mut warnings, "font_family", .Str(name))
+                } else { ac_warn(mut warnings, "Invalid Alacritty font family; skipped") }
+            }
+        } else if group == "window" && key == "option_as_alt" {
+            if ac_string(mut warnings, "option-as-alt", entry.value) is .Some(mode) {
+                let mapped: str = match mode {
+                    "OnlyLeft" => "left",
+                    "OnlyRight" => "right",
+                    "Both" => "both",
+                    "None" => "none",
+                    _ => "",
+                }
+                if mapped.len() > 0u64 {
+                    ac_apply(mut cfg, mut warnings, "option_as_alt", .Str(mapped.clone()))
+                } else { ac_warn(mut warnings, "Unsupported Alacritty option-as-alt mode") }
+            }
+        } else if group == "cursor.style" && key == "shape" {
+            if ac_string(mut warnings, "cursor shape", entry.value) is .Some(shape) {
+                let mapped: str = match shape {
+                    "Block" => "block",
+                    "Underline" => "underline",
+                    "Beam" => "bar",
+                    _ => "",
+                }
+                if mapped.len() > 0u64 {
+                    ac_apply(mut cfg, mut warnings, "cursor_shape", .Str(mapped.clone()))
+                } else { ac_warn(mut warnings, "Unsupported Alacritty cursor shape") }
+            }
+        } else if group == "cursor.style" && key == "blinking" {
+            if ac_string(mut warnings, "cursor blinking", entry.value) is .Some(mode) {
+                match mode {
+                    "On" => ac_apply(mut cfg, mut warnings, "cursor_blink", .Bool(true)),
+                    "Off" => ac_apply(mut cfg, mut warnings, "cursor_blink", .Bool(false)),
+                    _ => ac_warn(mut warnings, "Unsupported Alacritty forced cursor blinking or mode"),
+                }
+            }
+        } else if group == "keyboard" && key == "bindings" {
+            ac_bindings(mut cfg, mut warnings, entry.value)
+        } else if group == "general" && key == "import" {
+            ac_warn(mut warnings, "Alacritty include paths were not followed")
+        } else {
+            ac_warn(mut warnings, "Unsupported Alacritty option in ${group}; skipped")
+        }
+    }
+}
+
+/// The pinned TOML parser bounds nesting (64 levels); cap source size,
+/// emitted diagnostics and shortcut processing independently. Parse errors
+/// reveal only coordinates, not text from unknown keys or private values.
+priv fn cfg_import_alacritty(src: str, move base: BtConfig) -> Result<BtConfigLoad, str> {
+    if src.len() > AC_MAX_BYTES { return .Err("Alacritty configuration exceeds 256 KiB") }
+    let parsed: Result<toml.Value, str> = try {
+        .Ok(toml.parse(src)?)
+    } catch {
+        e => .Err("Invalid Alacritty TOML at ${e.line}:${e.col}"),
+    }
+    let doc: toml.Value = match move parsed {
+        .Ok(value) => value,
+        .Err(msg) => return .Err(msg),
+    }
+    let .Table(entries) = doc else { return .Err("Expected an Alacritty TOML table") }
+    let cfg: BtConfig = move base
+    let warnings: Vec<str> = Vec.new<str>()
+    for entry in entries {
+        match entry.key {
+            "window" => ac_section(mut cfg, mut warnings, "window", entry.value),
+            "font" => ac_section(mut cfg, mut warnings, "font", entry.value),
+            "scrolling" => ac_section(mut cfg, mut warnings, "scrolling", entry.value),
+            "selection" => ac_section(mut cfg, mut warnings, "selection", entry.value),
+            "cursor" => ac_section(mut cfg, mut warnings, "cursor", entry.value),
+            "mouse" => ac_section(mut cfg, mut warnings, "mouse", entry.value),
+            "keyboard" => ac_section(mut cfg, mut warnings, "keyboard", entry.value),
+            "general" => ac_section(mut cfg, mut warnings, "general", entry.value),
+            "import" => ac_warn(mut warnings, "Alacritty include paths were not followed"),
+            "env" | "shell" | "terminal" | "hints" | "bell" =>
+                ac_warn(mut warnings, "Alacritty execution or terminal-specific options were skipped"),
+            "colors" => ac_warn(mut warnings, "Alacritty custom palette not supported; Cell theme retained"),
+            _ => ac_warn(mut warnings, "Unsupported Alacritty setting; skipped"),
+        }
+    }
+    .Ok(BtConfigLoad { config: cfg, warnings })
+}
