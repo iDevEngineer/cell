@@ -27,11 +27,12 @@ Instead of making developers watch every command in a terminal window, Cell lets
 
 ## Everyday terminal
 
-- Native windows, tabs, nested splits, scrollback, search and command palette.
+- Native windows, named tabs, nested splits, read-only panes, scrollback, search and command palette.
 - **Cell Dark** (default) and **Cell Light** signature themes: burgundy and warm ivory surfaces, crimson accents and coordinated ANSI colours. Choose either in Settings → Appearance; all existing themes remain available.
-- Configurable clipboard policy, fonts, cursor blink and width, padding and text spacing; terminal programs can control the cursor shape. Window background opacity controls transparency independently of optional background blur; terminal text and controls remain at full opacity.
+- Configurable clipboard policy, fonts, default cursor shape, blink and width, balanced padding and text spacing; terminal programs can override cursor shape. Window background opacity controls transparency independently of optional background blur; terminal text and controls remain at full opacity.
 - Docked Settings beneath the terminal, with larger readable controls and independent scrolling. Drag the top divider to resize the pane; the chosen height is retained when reopening Settings in the same window. Open or close with the settings button or keyboard shortcut; click the terminal to return typing focus while Settings stays visible.
 - **Synced Sans** as the interface typeface, with a bundled fixed-width Synced Sans derivative available for the terminal grid.
+- Configurable quick-terminal edge and size, global shortcut, optional pointer hiding while typing and long-command completion notifications.
 - Window geometry, tabs, split layouts, focus and working directory recovery on normal launches. Layout recovery opens fresh shells; it does not replay previous commands.
 - Ordinary interactive shells and SSH, subject to your usual user permissions. Cell's managed execution policy does not change the behaviour of your personal shell.
 - Import support for Ghostty settings, without modifying the original Ghostty installation.

@@ -8,10 +8,12 @@ theme = "Cell Dark"                  # Or "Cell Light"
 font_family = "Synced Sans"          # Bundled fixed-width derivative for the grid
 font_size = 16.0
 # font_features = ["calt", "liga"]   # Optional; depends on installed font support
+cursor_shape = "block"               # Default block, bar or underline; terminal apps may override
 cursor_blink = false
-cursor_width = 2.0                    # Logical points; block shape is controlled by terminal apps
+cursor_width = 2.0                    # Logical points for narrow cursor styles
 padding_x = 10.0
 padding_y = 8.0
+padding_balance = true                # Centre the remaining fractional grid space
 background_opacity = 0.75             # 0.10 to 1.00; text stays fully opaque
 glass = true                          # Optional blur behind the transparent window
 unfocused_split_opacity = 0.92
@@ -23,10 +25,15 @@ copy_on_select = false                # Avoid overwriting clipboard whenever you
 confirm_close = true                 # Protect running normal shell sessions
 clipboard_write = "ask"              # OSC clipboard writes; safe-paste protection is separate
 headless_agent_sessions = true
+mouse_hide_while_typing = true
+command_finish_notifications = true   # Optional, unobtrusive when a pane is unfocused
+command_finish_after_seconds = 30     # Seconds of actual execution time
 
 # macOS
 # option_as_alt = "both"             # Optional: changes Option-key behaviour in the terminal
-# quick_terminal_hotkey = "ctrl+grave" # Optional: register a global shortcut; avoid other apps' hotkeys
+# quick_terminal_hotkey = "ctrl+grave" # Optional: avoid other apps' global hotkeys
+quick_terminal_position = "top"      # top / bottom / left / right
+quick_terminal_size = 0.45           # Fraction of visible screen in the opening direction (0.2–0.9)
 
 # Only override bindings that differ from Cell's built-ins.
 [keys]
