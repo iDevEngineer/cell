@@ -30,6 +30,7 @@ priv struct SrTab {
     root: u64,
     focus: u64,
     nodes: Vec<SrNode>,
+    title: Option<str> = .None,
 }
 
 @derive(Copy, std.Json)
@@ -189,7 +190,14 @@ priv fn sr_capture_window(w: BtWin) -> Option<SrWindow> needs { ui.WindowHost } 
                 }
             }
         }
-        tabs.push(SrTab { root: tab.root, focus: ly_pane_raw(tab.focused), nodes })
+        let title: Option<str> = match tab.title {
+            .Some(raw) => {
+                let clean = ch_custom_tab_title(raw)
+                if clean.is_empty() { .None } else { .Some(clean) }
+            },
+            .None => .None,
+        }
+        tabs.push(SrTab { root: tab.root, focus: ly_pane_raw(tab.focused), nodes, title })
     }
     let g = sr_capture_geometry(w)
     .Some(SrWindow { width: g.width, height: g.height, active: m.ws.active, tabs, origin: g.origin })
@@ -211,6 +219,7 @@ priv fn sr_capture(wins: [BtWin], last_geometry: Option<SrGeometry>) -> Option<S
 /// Validate all graph edges, counts, uniqueness, reachability, and focus before creating
 /// *any* windows. A cycle or shared node is rejected rather than partially reconstructed.
 priv fn sr_validate_tab(tab: SrTab) -> Option<u64> {
+    if tab.title is .Some(title) && (title.is_empty() || title != ch_custom_tab_title(title)) { return .None }
     let n: u64 = tab.nodes.len()
     if n == 0u64 || n > SR_MAX_NODES || tab.root >= n { return .None }
     let seen: Vec<bool> = Vec.filled<bool>(n, false)
@@ -311,7 +320,7 @@ priv fn sr_plan_window(w: SrWindow) -> SrPlan {
         }
         let id = TabId { raw: ti + 1u64 }
         let seq: u64 = if ti == w.active { w.tabs.len() + 1u64 } else { ti + 1u64 }
-        tabs.push(LyTab { id, root: tab.root, nodes, focused, zoomed: .None, title: .None, unread: false, mru_seq: seq })
+        tabs.push(LyTab { id, root: tab.root, nodes, focused, zoomed: .None, title: tab.title.clone(), unread: false, mru_seq: seq })
     }
     let next_tab: u64 = tabs.len() + 1u64
     let ws = LyWorkspace { tabs, active: w.active, next_pane: dirs.len() + 1u64, next_tab, next_split, next_seq: next_tab + 1u64 }

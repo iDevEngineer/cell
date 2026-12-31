@@ -8,6 +8,8 @@ namespace bterm
 priv enum BtAction {
     Unbound,
     NewTab,
+    RenameTab,
+    ToggleReadOnly,
     CloseTab,
     ClosePane,
     CloseWindow,
@@ -108,9 +110,11 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 46] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 48] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
+    (BtAction.RenameTab, "rename_tab"),
+    (BtAction.ToggleReadOnly, "toggle_read_only"),
     (BtAction.CloseTab, "close_tab"),
     (BtAction.ClosePane, "close_surface"),
     (BtAction.CloseWindow, "close_window"),
@@ -386,6 +390,8 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
     match platform {
         .MacOs => {
             km_set_default(mut bindings, "Cmd+T", platform, .NewTab)
+            km_set_default(mut bindings, "Cmd+Shift+O", platform, .RenameTab)
+            km_set_default(mut bindings, "Cmd+R", platform, .ToggleReadOnly)
             km_set_default(mut bindings, "Cmd+W", platform, .ClosePane)
             km_set_default(mut bindings, "Cmd+Opt+W", platform, .CloseTab)
             km_set_default(mut bindings, "Cmd+Shift+W", platform, .CloseWindow)
@@ -595,6 +601,8 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .JumpNextPrompt => true,
         .Unbound
         | .NewTab
+        | .RenameTab
+        | .ToggleReadOnly
         | .CloseTab
         | .ClosePane
         | .CloseWindow
@@ -920,9 +928,10 @@ priv fn km_palette_entries_for(
     km: BtKeymap,
 ) -> Vec<BtPaletteEntry> {
     let bindings = km.bindings.view_of()
-    let out: Vec<BtPaletteEntry> = Vec.with_capacity(34 + BT_THEME_NAMES.len())
+    let out: Vec<BtPaletteEntry> = Vec.with_capacity(36 + BT_THEME_NAMES.len())
 
     km_push_palette_cmd(mut out, bindings, platform, "New Tab", "Tabs", .NewTab)
+    km_push_palette_cmd(mut out, bindings, platform, "Rename Tab", "Tabs", .RenameTab)
     km_push_palette_cmd(mut out, bindings, platform, "Close Tab", "Tabs", .CloseTab)
     km_push_palette_cmd(mut out, bindings, platform, "Next Tab", "Tabs", .NextTab)
     km_push_palette_cmd(mut out, bindings, platform, "Previous Tab", "Tabs", .PrevTab)
@@ -932,6 +941,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Split Right", "Panes", .SplitRight)
     km_push_palette_cmd(mut out, bindings, platform, "Split Down", "Panes", .SplitDown)
     km_push_palette_cmd(mut out, bindings, platform, "Close Pane", "Panes", .ClosePane)
+    km_push_palette_cmd(mut out, bindings, platform, "Toggle Read-only Pane", "Panes", .ToggleReadOnly)
     km_push_palette_cmd(mut out, bindings, platform, "Focus Left Pane", "Panes", .FocusLeft)
     km_push_palette_cmd(mut out, bindings, platform, "Focus Right Pane", "Panes", .FocusRight)
     km_push_palette_cmd(mut out, bindings, platform, "Focus Up Pane", "Panes", .FocusUp)

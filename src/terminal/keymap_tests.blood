@@ -168,7 +168,7 @@ test "km_default has unique chords and km_build applies overrides, unbinds, and 
     let other: ui.terminal.HostPlatform = ui.terminal.HostPlatform.Other
 
     let def_mac: BtKeymap = km_default(mac)
-    assert def_mac.bindings.len() == 48
+    assert def_mac.bindings.len() == 50
     kmt_assert_unique_chords(def_mac.bindings.view_of())
 
     let def_other: BtKeymap = km_default(other)
@@ -183,7 +183,7 @@ test "km_default has unique chords and km_build applies overrides, unbinds, and 
         BtKeybind { chord: "bad+chord+", action: "text:ignored" },
     ]
     let built: BtKeymap = km_build(mac, overrides.view_of())
-    assert built.bindings.len() == 49
+    assert built.bindings.len() == 51
     kmt_assert_unique_chords(built.bindings.view_of())
     assert built.send_texts.len() == 1u64
     assert built.send_texts[0u64] == "ls -la\n"
@@ -298,8 +298,8 @@ test "km_to_windows_hotkey converts Win32 virtual key codes and maps Ctrl/Win to
 test "km_palette_entries_for includes all built-in themes and km_filter_palette matches multi-token queries" {
     let mac_entries = km_palette_entries_for(.MacOs, km_default(.MacOs))
     let other_entries = km_palette_entries_for(.Other, km_default(.Other))
-    assert mac_entries.len() == 34 + BT_THEME_NAMES.len()
-    assert other_entries.len() == 34 + BT_THEME_NAMES.len()
+    assert mac_entries.len() == 36 + BT_THEME_NAMES.len()
+    assert other_entries.len() == 36 + BT_THEME_NAMES.len()
     assert mac_entries[0u64].shortcut == "⌘T"
     assert other_entries[0u64].shortcut == "Ctrl+Shift+T"
 
@@ -623,4 +623,16 @@ test "default keymaps bind close tab, move tab, and equalize splits on both plat
     assert km_find_action_shortcut(other_map.bindings.view_of(), .MoveTabLeft, .Other) == "Ctrl+Shift+PgUp"
     assert km_find_action_shortcut(other_map.bindings.view_of(), .MoveTabRight, .Other) == "Ctrl+Shift+PgDn"
     assert km_find_action_shortcut(other_map.bindings.view_of(), .EqualizeSplits, .Other) == "Ctrl+Alt+="
+}
+
+test "Cell tab rename and read-only pane are configurable and searchable" {
+    let platform = ui.terminal.HostPlatform.MacOs
+    let keymap = km_default(platform)
+    assert km_match_event(keymap, kmt_key_ev(KMT_MOD_PRIMARY | KMT_MOD_SHIFT, 111i32), platform) == .Some(.RenameTab)
+    assert km_match_event(keymap, kmt_key_ev(KMT_MOD_PRIMARY, 114i32), platform) == .Some(.ToggleReadOnly)
+    let entries = km_palette_entries_for(platform, keymap)
+    let rename = km_filter_palette(entries.view_of(), "rename tab")
+    assert rename.len() > 0u64 && entries[rename[0u64]].action == .RenameTab
+    let readonly = km_filter_palette(entries.view_of(), "read-only")
+    assert readonly.len() > 0u64 && entries[readonly[0u64]].action == .ToggleReadOnly
 }

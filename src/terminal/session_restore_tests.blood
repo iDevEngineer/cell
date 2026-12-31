@@ -130,3 +130,15 @@ test "session last closed geometry survives an empty layout without resurrecting
     assert restored.windows.len() == 0u64
     if restored.last_geometry is .Some(g) { assert g.width == 840u64 && g.height == 540u64 } else { assert false }
 }
+
+test "Cell custom tab titles session roundtrip rejects controls and old snapshots remain automatic" {
+    let snap = srt_snapshot()
+    snap.windows[0u64].tabs[0u64].title = .Some("Build 雪")
+    let .Some(encoded) = sr_encode(snap) else { assert false; return }
+    let .Some(decoded) = sr_decode(encoded) else { assert false; return }
+    let plan = sr_plan_window(decoded.windows[0u64])
+    assert plan.ws.tabs[0u64].title == .Some("Build 雪")
+    assert plan.ws.tabs[1u64].title is .None
+    snap.windows[0u64].tabs[0u64].title = .Some("Bad\x1b title")
+    assert !sr_validate(snap)
+}

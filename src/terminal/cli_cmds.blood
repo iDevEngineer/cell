@@ -198,6 +198,8 @@ priv fn bt_action_name(action: BtAction) -> Option<str> {
     let canonical: BtAction = match action {
         .Unbound => BtAction.Unbound,
         .NewTab => BtAction.NewTab,
+        .RenameTab => BtAction.RenameTab,
+        .ToggleReadOnly => BtAction.ToggleReadOnly,
         .CloseTab => BtAction.CloseTab,
         .ClosePane => BtAction.ClosePane,
         .CloseWindow => BtAction.CloseWindow,

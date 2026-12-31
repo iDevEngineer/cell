@@ -2201,3 +2201,95 @@ test "typing hides pointer only over a focused terminal and motion or blur resto
     }
     }
 }
+
+test "Cell tab rename host shortcut receives text saves clears and cancels without terminal input" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 3u32, 111i32, 0i32), "", mux, 0u64)
+        assert app.wins[0u64].model.overlay is .RenameTab { .. }
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, 65i32), "", mux, 0u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_SPACE, 0i32), "", mux, 0u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_COMMIT, 0u32, 0i32, 0i32), "雪 logs", mux, 0u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0i32), "", mux, 0u64)
+        assert app.wins[0u64].model.ws.tabs[0u64].title == .Some("A 雪 logs")
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 3u32, 111i32, 0i32), "", mux, 0u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_BACKSPACE, 0i32), "", mux, 0u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0i32), "", mux, 0u64)
+        assert app.wins[0u64].model.ws.tabs[0u64].title == .Some("A 雪 logs")
+        bt_exec_action(mut app, 1u64, .RenameTab, mux, 0u64)
+        bt_handle_msg(mut app, 1u64, .RenameAutomatic, mux, 0u64)
+        assert app.wins[0u64].model.ws.tabs[0u64].title is .None
+    }
+    }
+}
+
+test "Cell read-only host routing blocks real PTY writes allows protocol replies local selection and find" {
+    provide { tls.Disabled } {
+    provide { MultiPaneLayers } {
+        if std.os.target_os() >= 2u8 { return }
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let p0 = app.wins[0u64].model.panes[0u64].id
+        let local = ui.terminal.LocalSession.spawn("/bin/cat", [], "/tmp", vt.GridSize.new(24u64, 80u64))?
+        app.inline_locals.push(BtInlineLocal { mux_id: 1u64, local: move local, tx_buf: std.bytes.Bytes.new() })
+        app.wins[0u64].model.panes[0u64].mux_id = 1u64
+        bt_send_focused_input(mut app, 1u64, .Paste("baseline"), mux, 0u64)
+        assert app.inline_locals[0u64].local.wait_readable(1000i32)
+        let received = std.bytes.Bytes.new()
+        let _ = app.inline_locals[0u64].local.poll_read(mut received)?
+        assert received.into_str_lossy().contains("baseline")
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 1u32, 114i32, 0i32), "", mux, 0u64)
+        assert app.wins[0u64].model.panes[0u64].read_only
+        assert !app.wins[0u64].model.panes[1u64].read_only
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, 120i32), "", mux, 0u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0i32), "", mux, 0u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_COMMIT, 0u32, 0i32, 0i32), "blocked", mux, 0u64)
+        bt_send_focused_input(mut app, 1u64, .Paste("blocked paste"), mux, 0u64)
+        app.keymap.send_texts.push("blocked binding")
+        bt_exec_action(mut app, 1u64, .SendText(0u64), mux, 0u64)
+        // Incoming output remains visible; with mouse tracking enabled, wheel
+        // input is still routed to local scrollback rather than to the PTY.
+        let lines = std.text.with_capacity(512u64)
+        for _ in 0u64..50u64 { lines.push("log line\r\n") }
+        let incoming: Vec<ui.terminal.PaneAction> = []
+        app.wins[0u64].model.panes[0u64].state.feed(lines, 0u64, mut incoming)
+        bt_send_focused_input(mut app, 1u64, .Scroll { delta_lines: 4i64, mods: vt.KeyMods.none(), col: 0u64, row: 0u64, x_pt: 0.0, y_pt: 0.0 }, mux, 0u64)
+        assert app.wins[0u64].model.panes[0u64].state.term.viewport_offset() > 0u64
+        assert bt_read_only_input(app.wins[0u64].model.panes[0u64], .Copy) is .Some(.Copy)
+        let direct = std.bytes.Bytes.new()
+        direct.push_str("raw blocked")
+        let actions: Vec<ui.terminal.PaneAction> = [.SendBytes(move direct)]
+        bt_dispatch_pane_actions(mut app, 1u64, p0, mut actions, mux, 0u64, true, true)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, 100i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert !(app.wins[0u64].model.panes[0u64].state.drag is .ForwardedMouse { .. })
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, 100i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert !app.inline_locals[0u64].local.wait_readable(150i32)
+        bt_send_focused_input(mut app, 1u64, .OpenFind, mux, 0u64)
+        bt_send_focused_input(mut app, 1u64, .Paste("search"), mux, 0u64)
+        if app.wins[0u64].model.panes[0u64].state.overlay is .Find(f) { assert f.query == "search" } else { assert false }
+        assert !app.inline_locals[0u64].local.wait_readable(100i32)
+        bt_send_focused_input(mut app, 1u64, .CloseOverlay, mux, 0u64)
+        let protocol = std.bytes.Bytes.new()
+        protocol.push_str("reply")
+        let replies: Vec<ui.terminal.PaneAction> = [.SendBytes(move protocol)]
+        bt_dispatch_pane_actions(mut app, 1u64, p0, mut replies, mux, 0u64, false, false)
+        assert app.inline_locals[0u64].local.wait_readable(1000i32)
+        let received2 = std.bytes.Bytes.new()
+        let _ = app.inline_locals[0u64].local.poll_read(mut received2)?
+        assert received2.into_str_lossy().contains("reply")
+        bt_exec_action(mut app, 1u64, .ToggleReadOnly, mux, 0u64)
+        assert !app.wins[0u64].model.panes[0u64].read_only
+        bt_send_focused_input(mut app, 1u64, .Paste("unlocked"), mux, 0u64)
+        assert app.inline_locals[0u64].local.wait_readable(1000i32)
+        let received3 = std.bytes.Bytes.new()
+        let _ = app.inline_locals[0u64].local.poll_read(mut received3)?
+        assert received3.into_str_lossy().contains("unlocked")
+    }
+    }
+}

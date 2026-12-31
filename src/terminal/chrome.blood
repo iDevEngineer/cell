@@ -164,6 +164,7 @@ priv enum BtConfirmKind {
 priv enum BtOverlay {
     None,
     AgentJobs,
+    RenameTab { tab: TabId, draft: str },
     Palette { query: str, selected: u64 },
     Confirm { kind: BtConfirmKind, running_count: u64, title: str, native_alert: Option<ui.AlertId> = .None },
 }
@@ -231,6 +232,8 @@ priv enum BtMsg {
     RevealConfig,
     ReloadConfig,
     PalettePick(u64),
+    RenameSave,
+    RenameAutomatic,
     ConfirmAccept,
     ConfirmCancel,
 }
@@ -252,6 +255,7 @@ priv struct BtPaneEntry {
     exited_banner: bool,
     exit_status: str,
     is_remote: bool,
+    read_only: bool = false,
     notif_buf: Vec<DmNotifPending>,
     priv command_finish: DmCommandFinish = DmCommandFinish {},
     a11y_tracker: DmA11yTracker,
@@ -376,12 +380,13 @@ priv fn bt_win_titlebar_hit_rects(m: BtWinModel, scene: ui.Scene<BtMsg>) -> (f32
             }
             (bar_h, move rects)
         }
-        .Palette { .. } | .Confirm { .. } | .AgentJobs => {
+        .Palette { .. } | .Confirm { .. } | .AgentJobs | .RenameTab { .. } => {
             let drag_h = BT_WIN_CAPTION_H_PT
             let ov_key: str = match m.overlay {
                 .Palette { .. } => "bt_pal_overlay",
                 .Confirm { .. } => "bt_cfm_overlay",
                 .AgentJobs => "bt_agent_overlay",
+                .RenameTab { .. } => "bt_rename_overlay",
                 .None => "",
             }
             let card_id = root.child(ov_key).child("anchor").child("shadow").child("card")
@@ -413,6 +418,12 @@ priv fn ch_sanitize_title_bounded(raw: str, max_bytes: u64) -> str {
 priv fn ch_sanitize_long_middle(raw: str, max_cols: u64) -> str {
     let clean: str = dm_sanitize_line_bounded(raw, 4096u64, true)
     if clean.is_empty() { "" } else { ui.tokens.fit(clean, max_cols, .Middle) }
+}
+
+priv const CH_CUSTOM_TAB_MAX_BYTES: u64 = 128u64
+
+priv fn ch_custom_tab_title(raw: str) -> str {
+    ch_sanitize_title_bounded(raw, CH_CUSTOM_TAB_MAX_BYTES)
 }
 
 priv fn ch_sanitize_title(raw: str) -> str {
@@ -1571,6 +1582,18 @@ priv fn bt_draw_tab_strip(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v:
 }
 
 /// Marks the pane that takes input with a crisp accent capsule aligned with the text column.
+priv fn ch_read_only_badge(mut v: ui.View<BtMsg>, pal: ChPalette) {
+    v.col("read_only_anchor", ui.Box {
+        h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: 5.0, right: 8.0, bottom: 0.0 },
+    }) { mut v =>
+        v.row("read_only_badge", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center,
+            pad: ui.Insets.xy(8.0, 0.0), style: v.style(chip_style(pal)) }) { mut v =>
+            ch_symbol(mut v, "lock.fill", 11.0, 10.0, ch_quiet(pal))
+            v.text("label", "Read-only", ch_text_style(mut v, ch_ink(pal), 11.0, bt_FACE_UI_MEDIUM))
+        }
+    }
+}
+
 priv fn draw_focus_tick(mut v: ui.View<BtMsg>, pal: ChPalette) {
     v.row("focus_tick", ui.Box {
         pad: ui.Insets { left: 18.0, top: 4.0, right: 0.0, bottom: 0.0 },
@@ -1615,6 +1638,7 @@ priv fn bt_draw_split_node(
             v.stack_ix(ly_pane_raw(pane), ui.Box { style: leaf_style, w: w_sz, h: h_sz }) { mut v =>
                 if found is .Some(pi) {
                     ui.terminal.view_pane(m.panes[pi].state, mut v)
+                    if m.panes[pi].read_only { ch_read_only_badge(mut v, pal) }
                 }
                 // Dimmed neighbors already single out the focused pane.
                 let undimmed = m.cfg.unfocused_split_opacity >= 0.995
@@ -1674,6 +1698,7 @@ priv fn bt_draw_workspace(
                         ui.terminal.view_pane(m.panes[pi].state, mut v)
                     }
                 }
+                if found is .Some(pi) && m.panes[pi].read_only { ch_read_only_badge(mut v, pal) }
                 v.col("bt_zoom_wrap", ui.Box {
                     h: .Fill, align: .End, justify: .End,
                     pad: ui.Insets { left: 0.0, top: 0.0, right: 14.0, bottom: 14.0 },
@@ -1842,6 +1867,8 @@ priv fn draw_shortcut(
 priv fn ch_command_symbol(action: BtAction) -> str {
     match action {
         .NewTab => "plus.square.on.square",
+        .RenameTab => "pencil",
+        .ToggleReadOnly => "lock",
         .CloseTab => "xmark",
         .ClosePane => "xmark.square",
         .CloseWindow => "xmark.rectangle",
@@ -3598,6 +3625,32 @@ priv fn bt_draw_confirm(
     }
 }
 
+priv fn bt_draw_rename(m: BtWinModel, pal: ChPalette, draft: str, mut v: ui.View<BtMsg>) {
+    let card_w = ch_clamp_dim(m.win_w, 420.0)
+    v.stack("bt_rename_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.62, light: 0.24 })) { mut v =>
+        ch_backdrop(mut v, .CloseOverlay)
+        v.col("anchor", ui.Box { h: .Fill, align: .Center, justify: .Center,
+            pad: ui.Insets { left: 0.0, top: ch_overlay_top_pad(m), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("shadow", ch_shadow_box(mut v, pal, card_w, .Hug)) { mut v =>
+                v.col("card", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), style: ch_sheet_style(mut v, pal) }) { mut v =>
+                    v.describe_dialog()
+                    v.describe_label("Rename tab")
+                    v.text("heading", "Rename tab", ch_text_style(mut v, ch_ink(pal), 16.0, bt_FACE_UI_BOLD))
+                    v.text_box("draft", if draft.is_empty() { "Automatic title ▏" } else { "${draft} ▏" }, .Fill, .Hug,
+                        ch_text_style(mut v, ch_ink(pal), 14.0, bt_FACE_UI_REGULAR))
+                    v.text_box("hint", "Type or paste a name. Return saves. Escape cancels.", .Fill, .Hug,
+                        ch_text_style(mut v, ch_quiet(pal), 11.0, bt_FACE_UI_REGULAR))
+                    v.row("buttons", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                        draw_small_button(mut v, pal, "Cancel", "Cancel rename", .CloseOverlay)
+                        draw_small_button(mut v, pal, "Automatic", "Restore automatic tab title", .RenameAutomatic)
+                        draw_small_button(mut v, pal, "Save", "Save tab title", .RenameSave)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Renders the complete window tree: root background, chrome bar, split panes, bell flash,
 /// non-blocking toast/config pills, and any active modal overlay.
 priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
@@ -3644,6 +3697,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
         match m.overlay {
             .None => {}
             .AgentJobs => bt_draw_agent_panel(m, pal, mut v),
+            .RenameTab { draft, .. } => bt_draw_rename(m, pal, draft, mut v),
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Confirm { kind, running_count, title, native_alert } => {
                 if native_alert is .None {
