@@ -366,3 +366,18 @@ test "headless agent preference defaults on and can be switched off" {
     let .Ok(again) = cfg_parse_toml(cfg_render_toml(load.config)) else { assert false; return }
     assert !again.config.headless_agent_sessions
 }
+
+test "quick terminal native settings clamp and roundtrip, and Ghostty percentages import" {
+    let .Ok(load) = cfg_parse_toml("quick_terminal_position = \"right\"\nquick_terminal_size = 0.6\n") else { assert false; return }
+    assert load.config.quick_terminal_position == .Right
+    assert load.config.quick_terminal_size == 0.6
+    let .Ok(roundtrip) = cfg_parse_toml(cfg_render_toml(cfg_clone(load.config))) else { assert false; return }
+    assert roundtrip.config == load.config
+    let .Ok(clamped) = cfg_parse_toml("quick_terminal_size = 2.0\nquick_terminal_position = \"diagonal\"\n") else { assert false; return }
+    assert clamped.config.quick_terminal_size == 0.9 && clamped.config.quick_terminal_position == .Top
+    assert clamped.warnings.len() == 2u64
+    let imported = cfg_import_ghostty("quick-terminal-position = bottom\nquick-terminal-size = 45%\n")
+    assert imported.config.quick_terminal_position == .Bottom
+    assert imported.config.quick_terminal_size == 0.45
+    assert imported.warnings.is_empty()
+}

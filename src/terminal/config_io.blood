@@ -189,6 +189,8 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         cursor_width: cfg.cursor_width,
         headless_agent_sessions: cfg.headless_agent_sessions,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
+        quick_terminal_position: cfg.quick_terminal_position,
+        quick_terminal_size: cfg.quick_terminal_size,
         keys,
     }
 }

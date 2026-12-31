@@ -220,6 +220,8 @@ priv enum BtMsg {
     ToggleBellHaptic,
     PickFontPreset(u64),
     PickHotkeyPreset(u64),
+    SetQuickPosition(BtQuickPosition),
+    StepQuickSize(i32),
     ImportGhostty,
     RevealConfig,
     ReloadConfig,
@@ -3027,6 +3029,18 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
         // Unclipped: a clipping card scrolled fully out of view drops its buttons from the spoken tree.
         v.col("rows", ui.Box { style: v.style(card_style(pal)) }) { mut v =>
             ch_settings_segments(mut v, "shortcut", pal, "Global shortcut", hk_opts.view_of(), sub, hk_layout)
+            ch_inset_divider(mut v, "before_position", pal)
+            let p = m.cfg.quick_terminal_position
+            let position_opts: [SegOption; 4] = [
+                SegOption { label: "Top", selected: p == .Top, msg: .SetQuickPosition(.Top) },
+                SegOption { label: "Bottom", selected: p == .Bottom, msg: .SetQuickPosition(.Bottom) },
+                SegOption { label: "Left", selected: p == .Left, msg: .SetQuickPosition(.Left) },
+                SegOption { label: "Right", selected: p == .Right, msg: .SetQuickPosition(.Right) },
+            ]
+            ch_settings_segments(mut v, "position", pal, "Position", position_opts, "", hk_layout)
+            ch_inset_divider(mut v, "before_size", pal)
+            ch_settings_stepper(mut v, "size", pal, "Screen size", ch_fmt_pct(m.cfg.quick_terminal_size),
+                .StepQuickSize(-1), .StepQuickSize(1))
         }
     }
     v.col("config", ui.Box.col(6.0)) { mut v =>

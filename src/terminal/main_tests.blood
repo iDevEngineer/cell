@@ -2128,3 +2128,24 @@ test "headless agent action dispatches exact detached start without opening a ta
         assert !app.wins[0u64].model.agent_panel.snapshot.sessions[0u64].attached
     }
 }
+
+test "quick terminal anchors to requested edges and scales to each display work area" {
+    let vis = ui.Rect.new(-1440.0, 40.0, 1440.0, 900.0)
+    let top = bt_quick_window_rect(vis, true, .Top, 0.45)
+    assert top.y == 40.0 && top.h == 405.0
+    let bottom = bt_quick_window_rect(vis, true, .Bottom, 0.60)
+    assert bottom.bottom() == 940.0 && bottom.h == 540.0
+    let cocoa_top = bt_quick_window_rect(vis, false, .Top, 0.45)
+    assert cocoa_top.bottom() == 940.0
+    let cocoa_bottom = bt_quick_window_rect(vis, false, .Bottom, 0.45)
+    assert cocoa_bottom.y == 40.0
+    let left = bt_quick_window_rect(vis, false, .Left, 0.5)
+    let right = bt_quick_window_rect(vis, false, .Right, 0.5)
+    assert left.x == vis.x && left.w == 720.0
+    assert right.right() == vis.right() && right.w == 720.0
+    let tiny = ui.Rect.new(80.0, -400.0, 170.0, 200.0)
+    for pos in [BtQuickPosition.Top, .Bottom, .Left, .Right] {
+        let rect = bt_quick_window_rect(tiny, true, pos, 0.9)
+        assert rect.x >= tiny.x && rect.y >= tiny.y && rect.right() <= tiny.right() && rect.bottom() <= tiny.bottom()
+    }
+}

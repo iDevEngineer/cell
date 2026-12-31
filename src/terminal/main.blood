@@ -3088,6 +3088,9 @@ priv fn bt_apply_config_all(
     let i: u64 = 0u64
     while i < app.wins.len() {
         let wid: u64 = app.wins[i].model.win_id
+        let reposition = app.wins[i].model.is_quick && app.wins[i].visible
+            && (app.wins[i].model.cfg.quick_terminal_position != app.cfg.quick_terminal_position
+                || app.wins[i].model.cfg.quick_terminal_size != app.cfg.quick_terminal_size)
         let _ = bt_apply_config_to_win(
             mut app.wins[i],
             app.cfg,
@@ -3098,6 +3101,7 @@ priv fn bt_apply_config_all(
             force_remeasure,
             now_ns,
         )
+        if reposition { bt_position_quick_window(mut app.wins[i]) }
         bt_sync_window_layout(mut app, wid, mux, now_ns, false)
         i += 1u64
     }
@@ -4034,6 +4038,30 @@ priv fn bt_hide_quick_terminal(
     bt_check_resident_liveness(mut app)
 }
 
+/// Place the quick terminal against one edge of the visible display, clamping
+/// to its work area even on a smaller or portrait screen.
+priv fn bt_quick_window_rect(vis: ui.Rect, top_left: bool, position: BtQuickPosition, size: f32) -> ui.Rect {
+    let ratio = ch_clamp_f32(size, 0.2, 0.9)
+    let side = position == .Left || position == .Right
+    let w = if side { std.f32.min(vis.w, std.f32.max(std.f32.min(240.0, vis.w), vis.w * ratio)) }
+            else { std.f32.min(vis.w, ch_clamp_f32(vis.w * 0.68, 480.0, 1200.0)) }
+    let h = if side { std.f32.min(vis.h, ch_clamp_f32(vis.h * 0.68, 240.0, 1000.0)) }
+            else { std.f32.min(vis.h, std.f32.max(std.f32.min(160.0, vis.h), vis.h * ratio)) }
+    let w_pt = std.f32.min(vis.w, dm_ceil_u32(w).to_f32())
+    let h_pt = std.f32.min(vis.h, dm_ceil_u32(h).to_f32())
+    let x = match position {
+        .Left => vis.x,
+        .Right => vis.x + vis.w - w_pt,
+        _ => vis.x + (vis.w - w_pt) * 0.5,
+    }
+    let y = match position {
+        .Top => if top_left { vis.y } else { vis.y + vis.h - h_pt },
+        .Bottom => if top_left { vis.y + vis.h - h_pt } else { vis.y },
+        _ => vis.y + (vis.h - h_pt) * 0.5,
+    }
+    ui.Rect { x, y, w: w_pt, h: h_pt }
+}
+
 priv fn bt_position_quick_window(mut win: BtWin) needs { ui.WindowHost } {
     let disp_opt: Option<ui.DisplayMetrics> = match win.sh.display_at_pointer() {
         .Some(dm) => .Some(dm),
@@ -4044,18 +4072,13 @@ priv fn bt_position_quick_window(mut win: BtWin) needs { ui.WindowHost } {
     if vis.w < 100.0 || vis.h < 100.0 {
         return
     }
-    let panel_w: f32 = ch_clamp_f32(vis.w * 0.68, 480.0, 1200.0)
-    let panel_h: f32 = ch_clamp_f32(vis.h * 0.45, 240.0, 620.0)
-    let eff_w: f32 = std.f32.min(panel_w, vis.w)
-    let eff_h: f32 = std.f32.min(panel_h, vis.h)
-    let w_u32: u32 = dm_ceil_u32(eff_w)
-    let h_u32: u32 = dm_ceil_u32(eff_h)
-    let x: f32 = vis.x + (vis.w - w_u32.to_f32()) * 0.5
-    let y: f32 = if dm.top_left_origin() { vis.y } else { vis.y + vis.h - h_u32.to_f32() }
+    let rect = bt_quick_window_rect(vis, dm.top_left_origin(), win.model.cfg.quick_terminal_position, win.model.cfg.quick_terminal_size)
+    let w_u32: u32 = dm_ceil_u32(rect.w)
+    let h_u32: u32 = dm_ceil_u32(rect.h)
     win.sh.set_logical_size(w_u32, h_u32)
     win.model.win_w = w_u32.to_f32()
     win.model.win_h = h_u32.to_f32()
-    let _ = win.sh.set_panel_origin(x, y)
+    let _ = win.sh.set_panel_origin(rect.x, rect.y)
     let _ = win.sh.set_window_level(ui.WindowLevel.Floating)
     win.scene.input_with(
         mut win.model,
@@ -5203,6 +5226,21 @@ priv fn bt_handle_msg(
                 bt_persist_field(mut app, win_id, "quick_terminal_hotkey", hk, true, now_ns)
                 bt_apply_config_all(mut app, mux, now_ns, false)
                 bt_sync_hotkey(mut app, mux, now_ns)
+            }
+        }
+        .SetQuickPosition(pos) => {
+            if app.cfg.quick_terminal_position != pos {
+                app.cfg.quick_terminal_position = pos
+                bt_persist_field(mut app, win_id, "quick_terminal_position", cfg_quick_position_str(pos), true, now_ns)
+                bt_apply_config_all(mut app, mux, now_ns, false)
+            }
+        }
+        .StepQuickSize(dir) => {
+            let size = bt_round_2(ch_clamp_f32(app.cfg.quick_terminal_size + dir.to_f32() * 0.05, 0.2, 0.9))
+            if app.cfg.quick_terminal_size != size {
+                app.cfg.quick_terminal_size = size
+                bt_persist_field(mut app, win_id, "quick_terminal_size", bt_fmt_f32_toml(size), false, now_ns)
+                bt_apply_config_all(mut app, mux, now_ns, false)
             }
         }
         .ImportGhostty => {
