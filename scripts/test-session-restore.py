@@ -38,7 +38,7 @@ def split(kind, first, second, ratio):
     return {"kind":kind,"first":first,"second":second,"ratio":ratio,"pane":0,"cwd":""}
 seed = {"version":1,"windows":[
     {"width":900,"height":650,"active":1,"tabs":[
-        {"root":4,"focus":110,"nodes":[leaf(19,paths[0]),leaf(110,paths[1]),leaf(20,paths[2]),split(2,1,2,.45),split(1,0,3,.35)]},
+        {"root":4,"focus":110,"title":"Build 雪","nodes":[leaf(19,paths[0]),leaf(110,paths[1]),leaf(20,paths[2]),split(2,1,2,.45),split(1,0,3,.35)]},
         {"root":0,"focus":88,"nodes":[leaf(88,paths[3])]}]},
     {"width":800,"height":600,"active":0,"tabs":[{"root":0,"focus":999,"nodes":[leaf(999,paths[4])]}]}]}
 snapshot = conf / 'config.toml.session.json'
@@ -51,7 +51,7 @@ def signature(data):
         node=tab["nodes"][index]
         if node["kind"]==0: return (0, str(pathlib.Path(node["cwd"]).resolve()))
         return (node["kind"],round(node["ratio"],3),build(tab,node["first"]),build(tab,node["second"]))
-    return [(w["active"], [(build(t,t["root"]), next(n["cwd"] for n in t["nodes"] if n["kind"]==0 and n["pane"] == t["focus"])) for t in w["tabs"]]) for w in data["windows"]]
+    return [(w["active"], [(build(t,t["root"]), next(n["cwd"] for n in t["nodes"] if n["kind"]==0 and n["pane"] == t["focus"]), t.get("title")) for t in w["tabs"]]) for w in data["windows"]]
 want = signature(seed)
 for number in (1,2):
     out=root/f'gui-{number}.log'
@@ -76,7 +76,7 @@ for number in (1,2):
             assert all('command' not in json.dumps(w) for w in actual['windows'])
             assert len(actual['windows'])==2
             assert snapshot.stat().st_mode & 0o077==0
-            print(f'Launch {number}: fresh login PTYs={len(chunk)}, 2 windows, 3 tabs, 2 splits, cwd/focus/ratio restored, argv only -i, private atomic snapshot preserved',flush=True)
+            print(f'Launch {number}: fresh login PTYs={len(chunk)}, 2 windows, 3 tabs, 2 splits, cwd/focus/ratio/title restored, argv only -i, private atomic snapshot preserved',flush=True)
         finally:
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGTERM)

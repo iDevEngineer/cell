@@ -48,11 +48,11 @@ Optional `quick_terminal_hotkey = "ctrl+grave"` registers a global toggle. `quic
 | Cmd+Ctrl+arrows and Cmd+Ctrl+= | Built in: resize by five percentage points per press and equalise. The Ghostty numeric resize suffixes are not supported. |
 | Cmd+T | Built in: new tab. |
 | Cmd+Shift+left/right | Supported via `[keys]` overrides in the sample; Cell's defaults are Cmd+Shift+[ / ] and Ctrl+Tab / Ctrl+Shift+Tab. |
-| Cmd+Shift+O (`prompt_tab_title`) | Opens a tab-name editor; empty restores the automatic title. |
+| Cmd+Shift+O (`prompt_tab_title`) | Opens a tab-name editor; empty restores the automatic title. Native action: `rename_tab`. |
 | Global Cmd+grave | Use `quick_terminal_hotkey` with a valid chord, such as `"ctrl+grave"`; a `global:` keybind is not the registration mechanism. |
 | Cmd+plus/minus/zero | Built in: font increase/decrease/reset by one point; use canonical actions without numeric suffixes. |
 | Cmd+K / Cmd+, / Cmd+Shift+, / Cmd+Shift+P | Built in: clear scrollback (not necessarily the current application screen), open Settings pane, reload TOML, command palette. |
-| Cmd+R (`toggle_readonly`) | Toggles the active pane read-only. Prevents user input to the PTY while preserving output, selection, searching and scrolling. Not an agent execution sandbox. |
+| Cmd+R (`toggle_readonly`) | Toggles the active pane read-only. Prevents user input to the PTY while preserving output, selection, searching and scrolling. Not an agent execution sandbox. Native action: `toggle_read_only`. |
 
 ## Remaining configuration gaps
 

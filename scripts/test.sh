@@ -15,6 +15,8 @@ tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{abi.blood,g
 tar -xzf .toolchain/source.tar.gz -C .toolchain blood-0.0.28/pkg/ui/{host/abi.blood,host/pointer_cursor_tests.blood,ui_host_abi.h,mac/smoke_mac.m}
 /usr/bin/python3 patches/display-ergonomics.py
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store test --engine native apps/bterm)
+# Test the native transparent pointer wire discriminant and host cursor lifecycle.
+(cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store test --engine native ui.pointer_cursor_tests)
 # Test the real AppKit backing, not just the terminal's GPU colours.
 (cd .toolchain/blood-0.0.28; ../blood --db ../../dist/store test --engine native 'ui.mac_shell_tests.macOS shell syncs NSWindow appearance and keeps standard windows opaque with lazy glass/frost views')
 (cd src/agent-policy; ../../.toolchain/blood --db ../../dist/policy-store test --engine vm)
