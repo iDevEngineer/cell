@@ -211,6 +211,10 @@ Cell is an experimental **alpha**, exploring what an AI-native terminal can be. 
 
 Further documentation: [Session recovery](docs/restore.md) · [Cursor settings](docs/cursor-width.md) · [Remote SSH safety](docs/remote-ssh.md).
 
+## Contributing
+
+See [contribution guidelines](CONTRIBUTING.md) for development and pull requests, and the [security policy](SECURITY.md) for private vulnerability reporting.
+
 ## Credits
 
 Built by Synced on Anomaly's [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm).
