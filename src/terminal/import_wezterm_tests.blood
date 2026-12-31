@@ -1,0 +1,75 @@
+namespace bterm
+
+test "WezTerm static builder imports supported presentation settings and preserves base" {
+    let base = cfg_default()
+    base.headless_agent_sessions = false
+    base.clipboard_write = .Deny
+    base.quick_terminal_hotkey = "ctrl+grave"
+    base.font_features = ["liga"]
+    let input = "local wezterm = require 'wezterm'\nlocal config = wezterm.config_builder()\nconfig.font = wezterm.font('JetBrains Mono')\nconfig.font_size = 15.5\nconfig.line_height = 1.2\nconfig.window_background_opacity = .85\nconfig.scrollback_lines = 50000\nconfig.default_cursor_style = 'BlinkingBar'\nconfig.color_scheme = 'Nord'\nconfig.window_padding = {\nleft = 12, right = 12, top = 4, bottom = 4,\n}\nreturn config"
+    let .Ok(load) = cfg_import_wezterm(input, move base) else { assert false; return }
+    assert load.config.font_family == "JetBrains Mono"
+    assert load.config.font_size == 15.5f32
+    assert load.config.line_height == 1.2f32
+    assert load.config.background_opacity == 0.85f32
+    assert load.config.scrollback_lines == 50000u64
+    assert load.config.cursor_shape is .Bar
+    assert load.config.cursor_blink
+    assert load.config.theme == "Nord"
+    assert load.config.padding_x == 12.0f32 && load.config.padding_y == 4.0f32
+    assert !load.config.headless_agent_sessions
+    assert load.config.clipboard_write is .Deny
+    assert load.config.quick_terminal_hotkey == "ctrl+grave"
+    assert load.config.font_features.len() == 1u64
+    assert load.warnings.len() == 0u64
+}
+
+test "WezTerm static return table skips complex unsupported fields and preserves literal siblings" {
+    let .Ok(load) = cfg_import_wezterm("local wezterm = require(\"wezterm\")\nreturn {font = wezterm.font 'Fira Code', font_size = 13, default_prog = {'/bin/sh', '-c', 'SECRET'}, line_height = compute(2), color_scheme = 'Unrecognised theme', default_cursor_style = 'SteadyUnderline'}", cfg_default()) else { assert false; return }
+    assert load.config.font_family == "Fira Code"
+    assert load.config.font_size == 13.0f32
+    assert load.config.line_height == 1.0f32
+    assert load.config.theme == "Cell Dark"
+    assert load.config.cursor_shape is .Underline && !load.config.cursor_blink
+    assert load.warnings.len() >= 3u64
+    for warning in load.warnings {
+        assert !warning.contains("SECRET")
+        assert !warning.contains("Unrecognised")
+    }
+}
+
+test "WezTerm comments long strings and quotes cannot create fake assignments" {
+    let src = "--[==[\nconfig.font_size = 99\n]==]\nlocal config = {}\nconfig.default_prog = {[[config.font_size = 66]], 'config.font_size = 55'}\n-- config.font_size = 44\nconfig.font_size = 16 -- trailing\nconfig.font = wezterm.font('Name -- with dash')\nreturn config"
+    let .Ok(load) = cfg_import_wezterm(src, cfg_default()) else { assert false; return }
+    assert load.config.font_size == 16.0f32
+    assert load.config.font_family == "Name -- with dash"
+}
+
+test "WezTerm executable control flow and local modules cannot be imported" {
+    let base = cfg_default()
+    base.font_size = 18.0f32
+    let .Ok(dynamic) = cfg_import_wezterm("local config = {}\nconfig.font_size = 14\nif true then\nconfig.font_size = 50\nend\nreturn config", cfg_clone(base)) else { assert false; return }
+    assert dynamic.config == base
+    let .Ok(module) = cfg_import_wezterm("local thing = require 'private-module'\nconfig.font_size = 42\nreturn config", cfg_clone(base)) else { assert false; return }
+    assert module.config == base
+    let .Ok(callback) = cfg_import_wezterm("config.font_size = (function() os.execute('secret'); return 25 end)()\nreturn config", move base) else { assert false; return }
+    assert callback.config.font_size == 18.0f32
+    assert callback.warnings.len() == 1u64 && !callback.warnings[0u64].contains("secret")
+}
+
+test "WezTerm computed multiline values and asymmetric padding are not interpreted" {
+    let src = "local config = {}\nconfig.font_size = 14\n + 2\nconfig.line_height = 1.1\nconfig.color_scheme = 'Nord' .. ' Light'\nconfig.window_padding = { left = 3, right = 8, top = 2, bottom = 2 }\nreturn config"
+    let .Ok(load) = cfg_import_wezterm(src, cfg_default()) else { assert false; return }
+    assert load.config.font_size == 13.0f32
+    assert load.config.line_height == 1.1f32
+    assert load.config.theme == "Cell Dark"
+    assert load.config.padding_x == 8.0f32
+    assert load.config.padding_y == 2.0f32
+}
+
+test "WezTerm malformed delimiters and unclosed comments or quotes fail closed" {
+    assert cfg_import_wezterm("config.font_size = 12\n--[=[a", cfg_default()) is .Err(_)
+    assert cfg_import_wezterm("config.font = wezterm.font('a", cfg_default()) is .Err(_)
+    assert cfg_import_wezterm("config.font_size = (12}", cfg_default()) is .Err(_)
+    assert cfg_import_wezterm("return {font_size = 12", cfg_default()) is .Err(_)
+}

@@ -1,0 +1,316 @@
+/// Static WezTerm Lua configuration importer. It does not evaluate Lua or load
+/// modules, files, plugins, callbacks, environment variables or shell commands.
+/// Supported syntax follows https://wezterm.org/config/files.html and the
+/// documented literal font, opacity, cursor, scrollback and padding options.
+namespace bterm
+
+priv struct WzToken {
+    kind: u8, // 0 word/number, 1 plain quoted string, 2 punctuation, 3 opaque string
+    text: str,
+}
+
+priv fn wz_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (c >= '0' && c <= '9')
+}
+
+priv fn wz_long_open(src: str, pos: u64) -> Option<u64> {
+    if pos >= src.len() || src.byte(pos) != '[' { return .None }
+    let j = pos + 1u64
+    while j < src.len() && src.byte(j) == '=' { j += 1u64 }
+    if j < src.len() && src.byte(j) == '[' { return .Some(j - pos - 1u64) }
+    .None
+}
+
+priv fn wz_long_end(src: str, pos: u64, eq: u64) -> Option<u64> {
+    let j = pos + eq + 2u64
+    while j < src.len() {
+        if src.byte(j) == ']' {
+            let k = j + 1u64
+            while k < src.len() && src.byte(k) == '=' { k += 1u64 }
+            if k - j - 1u64 == eq && k < src.len() && src.byte(k) == ']' { return .Some(k + 1u64) }
+        }
+        j += 1u64
+    }
+    .None
+}
+
+priv fn wz_lex(src: str) -> Result<Vec<WzToken>, str> {
+    if src.len() > 262144u64 { return .Err("WezTerm configuration exceeds the import limit") }
+    let out: Vec<WzToken> = []
+    let i = 0u64
+    while i < src.len() {
+        if out.len() >= 32768u64 { return .Err("WezTerm configuration has too many tokens") }
+        let c = src.byte(i)
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' { i += 1u64; continue }
+        if c == '-' && i + 1u64 < src.len() && src.byte(i + 1u64) == '-' {
+            i += 2u64
+            if wz_long_open(src, i) is .Some(eq) {
+                let .Some(end) = wz_long_end(src, i, eq) else { return .Err("Unterminated WezTerm long comment") }
+                i = end
+            } else {
+                while i < src.len() && src.byte(i) != '\n' && src.byte(i) != '\r' { i += 1u64 }
+            }
+            continue
+        }
+        if c == '[' {
+            if wz_long_open(src, i) is .Some(eq) {
+                let .Some(end) = wz_long_end(src, i, eq) else { return .Err("Unterminated WezTerm long string") }
+                out.push(WzToken { kind: 3u8, text: "" }); i = end; continue
+            }
+        }
+        if c == '"' || c == '\'' {
+            let start = i + 1u64
+            let escaped = false
+            i += 1u64
+            while i < src.len() && src.byte(i) != c {
+                if src.byte(i) == '\\' {
+                    escaped = true
+                    i += 1u64
+                    if i >= src.len() { return .Err("Unterminated WezTerm quoted string") }
+                } else if src.byte(i) == '\n' || src.byte(i) == '\r' {
+                    return .Err("Unterminated WezTerm quoted string")
+                }
+                i += 1u64
+            }
+            if i >= src.len() { return .Err("Unterminated WezTerm quoted string") }
+            if escaped { out.push(WzToken { kind: 3u8, text: "" }) }
+            else { out.push(WzToken { kind: 1u8, text: src[start..i].clone() }) }
+            i += 1u64
+            continue
+        }
+        let start = i
+        if (c >= '0' && c <= '9') || ((c == '-' || c == '.') && i + 1u64 < src.len() && src.byte(i + 1u64) >= '0' && src.byte(i + 1u64) <= '9') {
+            i += 1u64
+            while i < src.len() {
+                let n = src.byte(i)
+                if n == '-' && i + 1u64 < src.len() && src.byte(i + 1u64) == '-' { break }
+                if (n >= '0' && n <= '9') || n == '.' || n == '+' || n == '-' || n == 'e' || n == 'E' { i += 1u64 }
+                else { break }
+            }
+            out.push(WzToken { kind: 0u8, text: src[start..i].clone() })
+        } else if wz_word(c) {
+            i += 1u64
+            while i < src.len() && wz_word(src.byte(i)) { i += 1u64 }
+            out.push(WzToken { kind: 0u8, text: src[start..i].clone() })
+        } else {
+            i += 1u64
+            // Unknown non-ASCII bytes outside a quoted string cannot be Lua identifiers.
+            if c >= 128u8 { return .Err("Unsupported WezTerm source syntax") }
+            out.push(WzToken { kind: 2u8, text: src[start..i].clone() })
+        }
+    }
+    .Ok(out)
+}
+
+priv fn wz_is(tokens: Vec<WzToken>, i: u64, value: str) -> bool {
+    i < tokens.len() && (tokens[i].kind == 0u8 || tokens[i].kind == 2u8) && tokens[i].text == value
+}
+
+priv fn wz_string(tokens: Vec<WzToken>, i: u64, end: u64) -> Option<str> {
+    if i + 1u64 != end || i >= tokens.len() || tokens[i].kind != 1u8 { return .None }
+    let s = tokens[i].text.clone()
+    if s.is_empty() || s.len() > 128u64 { return .None }
+    for j in 0u64..s.len() {
+        if s.byte(j) < 32u8 || s.byte(j) == 127u8 { return .None }
+    }
+    .Some(s)
+}
+
+priv fn wz_number(tokens: Vec<WzToken>, i: u64, end: u64) -> Option<f64> {
+    if i + 1u64 != end || i >= tokens.len() || tokens[i].kind != 0u8 { return .None }
+    let s = tokens[i].text.clone()
+    if s.is_empty() { return .None }
+    let c = s.byte(0u64)
+    if !((c >= '0' && c <= '9') || c == '-' || c == '.') { return .None }
+    let .Some(value) = cfg_parse_f64_opt(s) else { return .None }
+    if !std.f64.is_finite(value) { return .None }
+    .Some(value)
+}
+
+priv fn wz_warn(mut warnings: Vec<str>, message: str) {
+    for warning in warnings { if warning == message { return } }
+    if warnings.len() < 20u64 { warnings.push(message.clone()) }
+}
+
+/// Token range ends at the next top-level statement or table separator.
+/// Nested expressions remain opaque. Invalid balance is rejected rather than
+/// trying to recover inside an executable expression.
+priv fn wz_value_end(tokens: Vec<WzToken>, start: u64, table: bool) -> Option<u64> {
+    let stack: Vec<str> = []
+    let i = start
+    while i < tokens.len() {
+        if stack.len() == 0u64 {
+            if wz_is(tokens, i, ";") { return .Some(i) }
+            if table && (wz_is(tokens, i, ",") || wz_is(tokens, i, "}")) { return .Some(i) }
+            if !table && (wz_is(tokens, i, "return") || wz_is(tokens, i, "local") ||
+                (wz_is(tokens, i, "config") && wz_is(tokens, i + 1u64, ".") && wz_is(tokens, i + 3u64, "="))) { return .Some(i) }
+        }
+        if wz_is(tokens, i, "(") { stack.push(")") }
+        else if wz_is(tokens, i, "{") { stack.push("}") }
+        else if wz_is(tokens, i, "[") { stack.push("]") }
+        else if wz_is(tokens, i, ")") || wz_is(tokens, i, "}") || wz_is(tokens, i, "]") {
+            if stack.len() == 0u64 || stack[stack.len() - 1u64] != tokens[i].text { return .None }
+            let _ = stack.pop() ?? ""
+        }
+        if stack.len() > 64u64 { return .None }
+        i += 1u64
+    }
+    if stack.len() > 0u64 { return .None }
+    .Some(i)
+}
+
+priv fn wz_padding(mut cfg: BtConfig, mut warnings: Vec<str>, tokens: Vec<WzToken>, start: u64, end: u64) -> bool {
+    if end <= start + 1u64 || !wz_is(tokens, start, "{") || !wz_is(tokens, end - 1u64, "}") { return false }
+    let left: Option<f64> = .None
+    let right: Option<f64> = .None
+    let top: Option<f64> = .None
+    let bottom: Option<f64> = .None
+    let i = start + 1u64
+    while i < end - 1u64 {
+        if i + 2u64 >= end - 1u64 || tokens[i].kind != 0u8 || !wz_is(tokens, i + 1u64, "=") { return false }
+        let .Some(value) = wz_number(tokens, i + 2u64, i + 3u64) else { return false }
+        match tokens[i].text {
+            "left" => left = .Some(value),
+            "right" => right = .Some(value),
+            "top" => top = .Some(value),
+            "bottom" => bottom = .Some(value),
+            _ => return false,
+        }
+        i += 3u64
+        if i < end - 1u64 {
+            if !wz_is(tokens, i, ",") && !wz_is(tokens, i, ";") { return false }
+            i += 1u64
+        }
+    }
+    let applied = false
+    if left is .Some(x) && right is .Some(y) && x == y {
+        if cfg_clamp_f32(x, "padding_x", 0.0, 64.0, mut warnings) is .Some(v) { cfg.padding_x = v; applied = true }
+    } else { wz_warn(mut warnings, "WezTerm horizontal padding must be symmetric numeric values") }
+    if top is .Some(x) && bottom is .Some(y) && x == y {
+        if cfg_clamp_f32(x, "padding_y", 0.0, 64.0, mut warnings) is .Some(v) { cfg.padding_y = v; applied = true }
+    } else { wz_warn(mut warnings, "WezTerm vertical padding must be symmetric numeric values") }
+    applied
+}
+
+priv fn wz_apply(mut cfg: BtConfig, mut warnings: Vec<str>, field: str, tokens: Vec<WzToken>, start: u64, end: u64) {
+    match field {
+        "font_size" | "line_height" | "window_background_opacity" => {
+            let .Some(n) = wz_number(tokens, start, end) else { wz_warn(mut warnings, "Skipped nonliteral WezTerm numeric setting"); return }
+            match field {
+                "font_size" => if cfg_clamp_f32(n, "font_size", CFG_MIN_FONT_SIZE, CFG_MAX_FONT_SIZE, mut warnings) is .Some(v) { cfg.font_size = v },
+                "line_height" => if cfg_clamp_f32(n, "line_height", CFG_MIN_LINE_HEIGHT, CFG_MAX_LINE_HEIGHT, mut warnings) is .Some(v) { cfg.line_height = v },
+                _ => if cfg_clamp_f32(n, "background_opacity", 0.1, 1.0, mut warnings) is .Some(v) { cfg.background_opacity = v },
+            }
+        },
+        "scrollback_lines" => {
+            if start + 1u64 != end || tokens[start].kind != 0u8 { wz_warn(mut warnings, "Skipped nonliteral WezTerm scrollback"); return }
+            let raw = tokens[start].text.clone()
+            if !cfg_is_all_ascii_digits(raw) { wz_warn(mut warnings, "Skipped invalid WezTerm scrollback"); return }
+            let n: Option<u64> = try { .Some(std.text.parse_u64(raw)?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+            if n is .Some(value) {
+                if value > CFG_MAX_SCROLLBACK_LINES {
+                    cfg.scrollback_lines = CFG_MAX_SCROLLBACK_LINES
+                    wz_warn(mut warnings, "WezTerm scrollback exceeds Cell's maximum")
+                } else { cfg.scrollback_lines = value }
+            } else { wz_warn(mut warnings, "Skipped invalid WezTerm scrollback") }
+        },
+        "font" => {
+            if !wz_is(tokens, start, "wezterm") || !wz_is(tokens, start + 1u64, ".") || !wz_is(tokens, start + 2u64, "font") {
+                wz_warn(mut warnings, "Skipped nonliteral or complex WezTerm font selection"); return
+            }
+            let name = if end == start + 6u64 && wz_is(tokens, start + 3u64, "(") && wz_is(tokens, end - 1u64, ")") {
+                wz_string(tokens, start + 4u64, end - 1u64)
+            } else { wz_string(tokens, start + 3u64, end) }
+            if name is .Some(s) { cfg.font_family = s }
+            else { wz_warn(mut warnings, "Skipped nonliteral or complex WezTerm font selection") }
+        },
+        "color_scheme" => {
+            let .Some(name) = wz_string(tokens, start, end) else { wz_warn(mut warnings, "Skipped nonliteral WezTerm colour scheme"); return }
+            for theme in BT_THEME_NAMES {
+                if theme == name { cfg.theme = name; return }
+            }
+            wz_warn(mut warnings, "WezTerm colour scheme is not an exact built-in Cell theme")
+        },
+        "default_cursor_style" => {
+            let .Some(name) = wz_string(tokens, start, end) else { wz_warn(mut warnings, "Skipped nonliteral WezTerm cursor style"); return }
+            match name {
+                "SteadyBlock" | "BlinkingBlock" => cfg.cursor_shape = .Block,
+                "SteadyBar" | "BlinkingBar" => cfg.cursor_shape = .Bar,
+                "SteadyUnderline" | "BlinkingUnderline" => cfg.cursor_shape = .Underline,
+                _ => { wz_warn(mut warnings, "Skipped unsupported WezTerm cursor style"); return },
+            }
+            cfg.cursor_blink = name.starts_with("Blinking")
+        },
+        "window_padding" => {
+            if !wz_padding(mut cfg, mut warnings, tokens, start, end) { wz_warn(mut warnings, "Skipped unsupported WezTerm padding") }
+        },
+        _ => wz_warn(mut warnings, "Skipped settings without a supported Cell equivalent"),
+    }
+}
+
+priv fn cfg_import_wezterm(src: str, move base: BtConfig) -> Result<BtConfigLoad, str> {
+    let tokens = match wz_lex(src) { .Ok(t) => t, .Err(msg) => return .Err(msg) }
+    let warnings: Vec<str> = []
+    // No attempt to infer final values across Lua control flow or functions.
+    // Treat the whole file as dynamic, even if it also contains literal writes.
+    for t in tokens {
+        if t.kind == 0u8 && (t.text == "if" || t.text == "then" || t.text == "else" || t.text == "elseif" ||
+            t.text == "for" || t.text == "while" || t.text == "repeat" || t.text == "until" ||
+            t.text == "function" || t.text == "do" || t.text == "end" || t.text == "goto" || t.text == "break") {
+            return .Ok(BtConfigLoad { config: base, warnings: ["Dynamic WezTerm control flow was not imported"] })
+        }
+    }
+    let cfg = cfg_clone(base)
+    let i = 0u64
+    let table = false
+    let assigned = false
+    while i < tokens.len() {
+        if wz_is(tokens, i, ";") || (table && wz_is(tokens, i, ",")) { i += 1u64; continue }
+        if !table && wz_is(tokens, i, "local") {
+            if assigned { return .Ok(BtConfigLoad { config: base, warnings: ["Unsupported WezTerm declaration after assignments; no settings imported"] }) }
+            // Recognize standard declarations without loading any module or calling anything.
+            if wz_is(tokens, i + 1u64, "wezterm") && wz_is(tokens, i + 2u64, "=") && wz_is(tokens, i + 3u64, "require") {
+                if wz_string(tokens, i + 4u64, i + 5u64) == .Some("wezterm") { i += 5u64; continue }
+                if wz_is(tokens, i + 4u64, "(") && wz_string(tokens, i + 5u64, i + 6u64) == .Some("wezterm") && wz_is(tokens, i + 6u64, ")") { i += 7u64; continue }
+            }
+            if wz_is(tokens, i + 1u64, "config") && wz_is(tokens, i + 2u64, "=") {
+                if wz_is(tokens, i + 3u64, "{") && wz_is(tokens, i + 4u64, "}") { i += 5u64; continue }
+                if wz_is(tokens, i + 3u64, "wezterm") && wz_is(tokens, i + 4u64, ".") && wz_is(tokens, i + 5u64, "config_builder") && wz_is(tokens, i + 6u64, "(") && wz_is(tokens, i + 7u64, ")") { i += 8u64; continue }
+            }
+            return .Ok(BtConfigLoad { config: base, warnings: ["Unsupported WezTerm declaration; no settings imported"] })
+        }
+        if !table && wz_is(tokens, i, "return") {
+            if wz_is(tokens, i + 1u64, "{") {
+                if assigned { return .Ok(BtConfigLoad { config: base, warnings: ["Mixed WezTerm return styles; no settings imported"] }) }
+                table = true; i += 2u64; continue
+            }
+            if wz_is(tokens, i + 1u64, "config") {
+                i += 2u64
+                while wz_is(tokens, i, ";") { i += 1u64 }
+                if i == tokens.len() { return .Ok(BtConfigLoad { config: cfg, warnings }) }
+            }
+            return .Ok(BtConfigLoad { config: base, warnings: ["Unsupported WezTerm return expression; no settings imported"] })
+        }
+        if table && wz_is(tokens, i, "}") {
+            i += 1u64
+            while wz_is(tokens, i, ";") { i += 1u64 }
+            if i == tokens.len() { return .Ok(BtConfigLoad { config: cfg, warnings }) }
+            return .Ok(BtConfigLoad { config: base, warnings: ["Unsupported WezTerm source after return; no settings imported"] })
+        }
+        let key = if table { i } else {
+            if !wz_is(tokens, i, "config") || !wz_is(tokens, i + 1u64, ".") { return .Ok(BtConfigLoad { config: base, warnings: ["Unsupported WezTerm source; no settings imported"] }) }
+            i + 2u64
+        }
+        if key + 1u64 >= tokens.len() || tokens[key].kind != 0u8 || !wz_is(tokens, key + 1u64, "=") {
+            return .Ok(BtConfigLoad { config: base, warnings: ["Unsupported WezTerm assignment; no settings imported"] })
+        }
+        let start = key + 2u64
+        let .Some(end) = wz_value_end(tokens, start, table) else { return .Err("Unbalanced WezTerm expression") }
+        if end == start { return .Err("Empty WezTerm assignment") }
+        wz_apply(mut cfg, mut warnings, tokens[key].text.clone(), tokens, start, end)
+        assigned = true
+        i = end
+    }
+    if table { return .Err("Unterminated WezTerm return table") }
+    .Ok(BtConfigLoad { config: cfg, warnings })
+}
