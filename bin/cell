@@ -199,7 +199,7 @@ def queued_approval(cwd, name, argv, timeout, cancelled, status, message=None, a
         if grants is not None:
             decision = approved_message(message, cancelled, action_label, recurring=True)
             if decision == "always" and not cancelled():
-                grants.save(scope)
+                grants.save(scope,argv,timeout)
                 return "saved"
             return decision is True
         return approved(cwd, argv, timeout, cancelled) if message is None else approved_message(message, cancelled, action_label)
@@ -683,7 +683,7 @@ def dashboard(selected=""):
         try:
             for grant in ssh_command_approvals(w["name"]).list():
                 if len(grants)>=40:break
-                grants.append({**{k:v for k,v in grant.items() if k!="argv"},"command":panel_text(json.dumps(grant["argv"],ensure_ascii=True),1800)})
+                grants.append({**{k:v for k,v in grant.items() if k!="argv"},"command":panel_text(grant["command"],1800)})
         except (OSError,ValueError):continue
     return {"workspaces":work, "jobs":summaries, "selected":selected, "stdout":stdout, "stderr":stderr, "sessions":active_sessions(), "ssh_hosts":hosts, "ssh_approvals":grants}
 

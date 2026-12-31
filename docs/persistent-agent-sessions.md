@@ -34,7 +34,7 @@ share that directory and can conflict.
   `cell session list`, `cell session start codex WORKSPACE` (detached),
   `cell session attach codex WORKSPACE` (existing only),
   `cell session detach codex WORKSPACE` (the client argument selects a supported launcher).
-  The explicit CLI start is always detached; the setting changes the GUI launch preference only. The ordinary command broker already runs in the background and still requires native approval or a matching user-saved exact SSH command permission.
+  The explicit CLI start is always detached; the setting changes the GUI launch preference only. The ordinary command broker already runs in the background and still requires native approval or a matching user-saved SSH operation or exact-command permission.
 
 ## Verification
 

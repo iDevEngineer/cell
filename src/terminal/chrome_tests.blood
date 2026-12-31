@@ -1771,7 +1771,7 @@ test "AI panel exposes approved SSH host registry and exact command request cont
     assert count_buttons(scene,"Request SSH host registration") == 1
     assert count_buttons(scene,"Request remote SSH command") == 1
     assert count_buttons(scene,"Request SSH host removal") == 1
-    assert count_buttons(scene,"Stop allowing future executions of this exact command") == 1
+    assert count_buttons(scene,"Revoke this saved command or operation permission") == 1
 }
 
 test "settings dock reserves terminal space and is never a modal dialog" {

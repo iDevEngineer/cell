@@ -94,7 +94,7 @@ Once registered, an agent can request a specific remote command, such as checkin
 
 - Host registrations are workspace-scoped; pinning protects against unexpected server identity changes.
 - The broker uses fixed OpenSSH options and a selected existing local private-key filename. Agents do not receive private-key contents through the broker.
-- Host registration and removal always require their own approvals. **Always allow** is optional for an exact SSH command, host, workspace, identity and time limit; review or revoke it in the Command Centre. Changed arguments or connection details require a new approval.
+- Host registration and removal always require their own approvals. **Always allow** can remember a strictly validated read-only operation type (such as Docker container status), or an exact SSH command when no category matches. Permission is scoped to the workspace, host registration, SSH identity, privilege level and time limit. Review or revoke it in the Command Centre.
 - Local agent jobs remain network-denied. Managed SSH is a separate, narrowly scoped path.
 - Remote commands run with the assigned remote account's permissions. Use least-privilege accounts. Cancellation or timeout closes the SSH connection, but remote work may continue.
 
@@ -205,7 +205,7 @@ Measure performance on your own Mac using the repeatable benchmark harness. It u
 
 See [terminal compatibility tests](docs/terminal-compatibility.md) for the native verification procedure and [performance evidence](docs/performance.md) for measured comparison and profiling limitations. No unmeasured speed improvement is claimed.
 
-**v0.1.2 Alpha, build 26:** Adds optional recurring exact-command SSH permissions, scoped to the existing workspace, host registration and identity, arguments and time limit. Permissions can be reviewed and revoked from the Command Centre; host registration, host removal, unrelated commands and local jobs still require individual approval. See [remote SSH safety](docs/remote-ssh.md#recurring-ssh-permissions).
+**v0.1.2 Alpha, build 26:** Adds optional recurring SSH permissions for narrow read-only operation types and exact commands, scoped to the existing workspace, host registration, identity, privilege level and time limit. Permissions can be reviewed and revoked from the Command Centre; host registration, host removal, unrelated commands and local jobs still require individual approval. See [remote SSH safety](docs/remote-ssh.md#recurring-ssh-permissions).
 
 **v0.1.1 Alpha, build 25:** Adds reviewed Alacritty and static WezTerm configuration migration. The native import workflow preserves existing Cell approval settings, uses an explicit preview and numbered backup, and never evaluates Lua or follows external includes. The import PR passed 291 local regression checks, ten terminal compatibility checks, optional native session restart, and a clean Apple Silicon GitHub build and package verification. See [migration documentation](docs/terminal-imports.md) and [verification evidence](docs/release-stability.md) for the earlier release-quality pass. Performance measurements and limitations are recorded separately in the [technical performance notes](docs/performance.md).
 
