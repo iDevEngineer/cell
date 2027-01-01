@@ -4,7 +4,7 @@
 
 **A native terminal for humans and AI agents.**
 
-*Built with Blood. Designed for developers. You stay in control.*
+*Let your AI agents work. Stay in control of what they can do.*
 
 **v0.1.3 Alpha · Apple Silicon · Blood v0.0.28**
 
@@ -12,7 +12,16 @@
 
 Cell is a native macOS terminal from Synced, built on the [Blood programming language](https://github.com/anomalyco/blood) and its MIT-licensed [Blood Terminal](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bterm). It combines everyday terminal productivity with a dedicated execution environment for AI-assisted development and infrastructure work.
 
-Instead of making developers watch every command in a terminal window, Cell lets AI agents work in the background, request permission for specific actions, and return structured results. Open the terminal when you need it, reconnect to a running agent, or review an action without interrupting your desktop.
+Your AI agent decides what work to request; Cell provides the model-agnostic execution environment. Agents can work in the background through workspace-scoped MCP tools, request specific commands, and receive structured results rather than driving your visible terminal. Use Cell as your everyday terminal, reconnect to a managed session when you need it, or review a request without interrupting your desktop.
+
+### Guardrails you control
+
+- **Know what will run.** Managed local commands require an explicit approval of the exact argument vector and workspace. Declining, cancelling before dispatch or letting approval expire prevents execution.
+- **Keep work scoped.** The workspace-scoped MCP interface limits commands, results and job controls to its assigned workspace. Managed local jobs use a clean environment, restricted access via macOS Seatbelt and network denial.
+- **Control remote access.** Approve each SSH host registration with a verified host-key fingerprint and selected identity. Choose one-time approvals or save narrowly scoped recurring permissions; review or revoke saved grants whenever needed.
+- **See the outcome.** Inspect command status, exit codes, output and approval history in the AI Command Centre. Your chosen AI client remains responsible for its own model access and other tools.
+
+These guardrails apply to **Cell-managed execution**, not every command an independently privileged AI client or your personal shell can run. Cell is an experimental alpha, not a hardened sandbox. Remote commands run with the selected remote account’s permissions. See the [security model](#security-model), [agent integration](docs/integrations.md) and [managed SSH](docs/remote-ssh.md) for the exact boundaries.
 
 ![Cell native tabs and split panes showing a synthetic development workspace](docs/screenshots/terminal.png)
 
