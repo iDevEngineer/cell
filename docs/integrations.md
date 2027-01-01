@@ -1,6 +1,6 @@
 # AI agent integrations
 
-Cell is model-agnostic. Any installed terminal client can run in a normal Cell shell; a compatible stdio MCP client can use the scoped broker with explicit configuration. The dedicated managed session launcher currently supports Codex CLI and Claude Code. Other clients can use the manual setup below; dedicated launch, attachment and policy injection for other clients are not yet implemented.
+Cell separates AI reasoning from managed terminal execution: your chosen AI client requests work through a workspace-scoped broker, you control approvals, and Cell returns structured outcomes. Cell is model-agnostic. Any installed terminal client can run in a normal Cell shell; a compatible stdio MCP client can use the scoped broker with explicit configuration. The dedicated managed session launcher currently supports Codex CLI and Claude Code. Other clients can use the manual setup below; dedicated launch, attachment and policy injection for other clients are not yet implemented.
 
 ## Managed client setup: Codex CLI and Claude Code
 
