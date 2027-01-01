@@ -179,13 +179,51 @@ Cell's core is written in **Blood v0.0.28**. The terminal engine, native interfa
 
 | Directory | Responsibility |
 | --- | --- |
-| `src/terminal/` | Native Blood terminal, branded interface and AI Command Centre |
-| `src/agent-policy/` | Blood command request validation |
+| [`src/terminal/`](src/terminal/) | Native Blood terminal, branded interface and AI Command Centre; [package.blood](src/terminal/package.blood), [entry point](src/terminal/main.blood) (`bterm.main`) |
+| [`src/agent-policy/`](src/agent-policy/) | Blood command request validation; [package.blood](src/agent-policy/package.blood), [entry point](src/agent-policy/main.blood) (`cell_policy.main`) |
 | `bin/` | Local CLI, permission broker and SSH adapter |
 | `scripts/` | Build, verification, agent launch and session management |
 | `skills/` | Shared AI execution guidance |
 | `tests/` | Broker, sandbox, integration, session and SSH regression tests |
 | `docs/` | Architecture, benchmarks, verification and usage |
+
+### Blood components and working examples
+
+Cell contains two Blood packages, not a single root package. The terminal is built against the checksum-pinned upstream Blood v0.0.28 workspace and its native UI/PTY dependencies; the separate policy package validates structured command requests. The build script prepares that workspace before compiling the two entry points. Use the supported source build rather than attempting to install Cell as a Blood library.
+
+```sh
+./scripts/build.sh
+./scripts/test.sh
+open dist/Cell.app
+```
+
+The terminal's [argument parsing implementation](src/terminal/args.blood) and [tests](src/terminal/args_tests.blood) cover startup flags without launching a window. For example, this excerpt from the existing Blood regression test checks default terminal dimensions:
+
+```blood
+test "dm_parse_args default dimensions" {
+    let def: DmArgs = dm_parse_args(Vec.new<str>())
+    assert def.cols == 100u64 && def.rows == 30u64
+}
+```
+
+Run this test in the prepared terminal workspace using the repository test script; `DmArgs` and `dm_parse_args` belong to the `bterm` namespace.
+
+The [policy implementation and its tests](src/agent-policy/main.blood) verify that workspace names cannot be paths or traversal strings. This is an excerpt of the existing policy regression test:
+
+```blood
+test "workspace rejects paths and traversal" {
+    assert valid_workspace("demo-1")
+    assert !valid_workspace("../other")
+    assert !valid_workspace("/tmp")
+    assert !valid_workspace("-unsafe")
+}
+```
+
+After building, run the policy's actual VM tests independently with the pinned compiler:
+
+```sh
+(cd src/agent-policy && BLOOD_TOOLCHAIN=local BLOOD_OFFLINE=1 ../../.toolchain/blood --db ../../dist/policy-store test --engine vm)
+```
 
 ### Security model
 
